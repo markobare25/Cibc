@@ -508,12 +508,20 @@ class MarketDataService {
     this.startSessionAndHealthMonitor();
 
     // Perform initial upstream hydration before finishing start (bounded to 6s)
+    // Prioritize TradingView scanner + Binance REST first, then fill any remaining gaps from Yahoo & free FX/Crypto APIs
     await Promise.race([
-      Promise.allSettled([
-        this.fetchBinanceRestSeed(),
-        this.fetchYahooFinanceData(false),
-        this.fetchTradingViewData(),
-      ]),
+      (async () => {
+        await Promise.allSettled([
+          this.fetchTradingViewData(),
+          this.fetchBinanceRestSeed(),
+        ]);
+        if (this.hasMissingNonCryptoQuotes() || this.hasMissingAnyQuotes()) {
+          await Promise.allSettled([
+            this.fetchYahooFinanceData(false),
+            this.fetchFreePublicFallbacks(),
+          ]);
+        }
+      })(),
       new Promise<void>((resolve) => setTimeout(resolve, 6000)),
     ]);
 
@@ -549,6 +557,15 @@ class MarketDataService {
   private hasMissingNonCryptoQuotes(): boolean {
     for (const q of this.quotes.values()) {
       if (q.category !== 'crypto' && (q.isUnavailable || q.price <= 0)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  private hasMissingAnyQuotes(): boolean {
+    for (const q of this.quotes.values()) {
+      if (q.isUnavailable || q.price <= 0) {
         return true;
       }
     }
@@ -608,22 +625,27 @@ class MarketDataService {
     this.pollInterval = setInterval(async () => {
       const now = Date.now();
       const anyOpen = this.hasAnyOpenNonCryptoSession();
-      const anyMissing = this.hasMissingNonCryptoQuotes();
+      const anyMissing = this.hasMissingAnyQuotes();
 
-      // 1. Poll TradingView scanner gently (20s when open, 60s when closed, skip during backoff)
-      const tvMinInterval = anyOpen ? 20000 : 60000;
+      // 1. Poll TradingView scanner (10s when open, 30s when closed, or immediately if quotes missing)
+      const tvMinInterval = anyMissing ? 8000 : (anyOpen ? 10000 : 30000);
       if (now >= this.tvBlockedUntil && now - this.lastTvAttemptAt >= tvMinInterval) {
         await this.fetchTradingViewData();
       }
 
       // 2. Poll Yahoo Finance for open/missing symbols every 10s, or full closed refresh every 60s
-      if (anyMissing || anyOpen || now - this.lastYahooClosedRefreshAt >= 60000) {
-        await this.fetchYahooFinanceData(anyOpen && !anyMissing);
+      if (this.hasMissingNonCryptoQuotes() || anyOpen || now - this.lastYahooClosedRefreshAt >= 60000) {
+        await this.fetchYahooFinanceData(anyOpen && !this.hasMissingNonCryptoQuotes());
       }
 
       // 3. Periodically refresh Binance 24h REST stats (change24h / high24h / low24h) as backup
       if (!this.binanceConnected || now - this.lastBinanceTickTimestamp > 15000) {
         await this.fetchBinanceRestSeed();
+      }
+
+      // 4. Free zero-key fallback if any quote is still missing
+      if (this.hasMissingAnyQuotes()) {
+        await this.fetchFreePublicFallbacks();
       }
     }, 10000);
   }
@@ -833,12 +855,74 @@ class MarketDataService {
   private fetchSingleYahooChart(
     yahooSymbol: string
   ): Promise<{ price: number; changePercent: number; high: number; low: number; sparkline: number[] } | null> {
+    const fetchHost = (hostname: string): Promise<{ price: number; changePercent: number; high: number; low: number; sparkline: number[] } | null> =>
+      new Promise((resolve) => {
+        const reqPath = `/v8/finance/chart/${encodeURIComponent(yahooSymbol)}?interval=15m&range=1d`;
+        const req = https.get(
+          {
+            hostname,
+            path: reqPath,
+            headers: {
+              'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
+              'Accept': 'application/json',
+            },
+            timeout: 4500,
+          },
+          (res) => {
+            let body = '';
+            res.on('data', (c) => (body += c));
+            res.on('end', () => {
+              try {
+                if (!res.statusCode || res.statusCode < 200 || res.statusCode >= 300) {
+                  resolve(null);
+                  return;
+                }
+                const parsed = JSON.parse(body);
+                const result = parsed?.chart?.result?.[0];
+                const meta = result?.meta;
+                const price = typeof meta?.regularMarketPrice === 'number' ? meta.regularMarketPrice : NaN;
+                if (!Number.isFinite(price) || price <= 0) {
+                  resolve(null);
+                  return;
+                }
+                const prevClose = typeof meta?.chartPreviousClose === 'number' && meta.chartPreviousClose > 0
+                  ? meta.chartPreviousClose
+                  : (typeof meta?.previousClose === 'number' && meta.previousClose > 0 ? meta.previousClose : 0);
+                const changePercent = prevClose > 0 ? ((price - prevClose) / prevClose) * 100 : 0;
+                const high = typeof meta?.regularMarketDayHigh === 'number' && meta.regularMarketDayHigh > 0
+                  ? meta.regularMarketDayHigh
+                  : price;
+                const low = typeof meta?.regularMarketDayLow === 'number' && meta.regularMarketDayLow > 0
+                  ? meta.regularMarketDayLow
+                  : price;
+                const rawCloses = result?.indicators?.quote?.[0]?.close;
+                const sparkline = Array.isArray(rawCloses)
+                  ? rawCloses.filter((x: unknown): x is number => typeof x === 'number' && Number.isFinite(x) && x > 0)
+                  : [];
+
+                resolve({ price, changePercent, high, low, sparkline });
+              } catch {
+                resolve(null);
+              }
+            });
+          }
+        );
+
+        req.on('error', () => resolve(null));
+        req.on('timeout', () => {
+          req.destroy();
+          resolve(null);
+        });
+      });
+
+    return fetchHost('query1.finance.yahoo.com').then((res) => res || fetchHost('query2.finance.yahoo.com'));
+  }
+
+  private getJson(url: string): Promise<any | null> {
     return new Promise((resolve) => {
-      const path = `/v8/finance/chart/${encodeURIComponent(yahooSymbol)}?interval=15m&range=1d`;
       const req = https.get(
+        url,
         {
-          hostname: 'query1.finance.yahoo.com',
-          path,
           headers: {
             'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36',
             'Accept': 'application/json',
@@ -850,47 +934,83 @@ class MarketDataService {
           res.on('data', (c) => (body += c));
           res.on('end', () => {
             try {
-              if (!res.statusCode || res.statusCode < 200 || res.statusCode >= 300) {
+              if (res.statusCode && res.statusCode >= 200 && res.statusCode < 300) {
+                resolve(JSON.parse(body));
+              } else {
                 resolve(null);
-                return;
               }
-              const parsed = JSON.parse(body);
-              const result = parsed?.chart?.result?.[0];
-              const meta = result?.meta;
-              const price = typeof meta?.regularMarketPrice === 'number' ? meta.regularMarketPrice : NaN;
-              if (!Number.isFinite(price) || price <= 0) {
-                resolve(null);
-                return;
-              }
-              const prevClose = typeof meta?.chartPreviousClose === 'number' && meta.chartPreviousClose > 0
-                ? meta.chartPreviousClose
-                : (typeof meta?.previousClose === 'number' && meta.previousClose > 0 ? meta.previousClose : 0);
-              const changePercent = prevClose > 0 ? ((price - prevClose) / prevClose) * 100 : 0;
-              const high = typeof meta?.regularMarketDayHigh === 'number' && meta.regularMarketDayHigh > 0
-                ? meta.regularMarketDayHigh
-                : price;
-              const low = typeof meta?.regularMarketDayLow === 'number' && meta.regularMarketDayLow > 0
-                ? meta.regularMarketDayLow
-                : price;
-              const rawCloses = result?.indicators?.quote?.[0]?.close;
-              const sparkline = Array.isArray(rawCloses)
-                ? rawCloses.filter((x: unknown): x is number => typeof x === 'number' && Number.isFinite(x) && x > 0)
-                : [];
-
-              resolve({ price, changePercent, high, low, sparkline });
             } catch {
               resolve(null);
             }
           });
         }
       );
-
       req.on('error', () => resolve(null));
       req.on('timeout', () => {
         req.destroy();
         resolve(null);
       });
     });
+  }
+
+  private async fetchFreePublicFallbacks(): Promise<void> {
+    const now = Date.now();
+    const applyPrice = (appSymbol: string, price: number) => {
+      if (!Number.isFinite(price) || price <= 0) return;
+      const current = this.quotes.get(appSymbol);
+      if (!current || (!current.isUnavailable && current.price > 0)) return;
+      const session = checkMarketSession(appSymbol, current.category);
+      const rounded = Number(price.toFixed(current.digits));
+      const updated: MarketQuote = {
+        ...current,
+        price: rounded,
+        bid: rounded,
+        ask: rounded,
+        spread: 0,
+        high24h: current.high24h > 0 ? Math.max(current.high24h, rounded) : rounded,
+        low24h: current.low24h > 0 ? Math.min(current.low24h, rounded) : rounded,
+        sparkline: current.sparkline.length > 0 ? [...current.sparkline.slice(-14), rounded] : [rounded, rounded],
+        isMarketOpen: session.isOpen,
+        marketStatusText: session.statusText,
+        nextOpenText: session.nextOpenText,
+        lastUpdated: now,
+        isUnavailable: false,
+      };
+      this.quotes.set(appSymbol, updated);
+      this.lastUpdateTimestamp = now;
+      this.broadcastTick(updated);
+    };
+
+    // Free FX rates from open.er-api.com (no API key)
+    const fxSymbols = ['EUR/USD', 'GBP/USD', 'USD/JPY', 'CHF/JPY', 'AUD/USD', 'USD/CAD', 'NZD/USD', 'USD/CHF'];
+    if (fxSymbols.some((s) => { const q = this.quotes.get(s); return !q || q.isUnavailable || q.price <= 0; })) {
+      const fxData = await this.getJson('https://open.er-api.com/v6/latest/USD');
+      const r = fxData?.rates;
+      if (r) {
+        if (r.EUR > 0) applyPrice('EUR/USD', 1 / r.EUR);
+        if (r.GBP > 0) applyPrice('GBP/USD', 1 / r.GBP);
+        if (r.JPY > 0) applyPrice('USD/JPY', r.JPY);
+        if (r.JPY > 0 && r.CHF > 0) applyPrice('CHF/JPY', r.JPY / r.CHF);
+        if (r.AUD > 0) applyPrice('AUD/USD', 1 / r.AUD);
+        if (r.CAD > 0) applyPrice('USD/CAD', r.CAD);
+        if (r.NZD > 0) applyPrice('NZD/USD', 1 / r.NZD);
+        if (r.CHF > 0) applyPrice('USD/CHF', r.CHF);
+      }
+    }
+
+    // Free Crypto spot fallback from Coinbase (no API key)
+    const btc = this.quotes.get('BTC');
+    if (!btc || btc.isUnavailable || btc.price <= 0) {
+      const cb = await this.getJson('https://api.coinbase.com/v2/prices/BTC-USD/spot');
+      const p = parseFloat(cb?.data?.amount);
+      if (Number.isFinite(p) && p > 0) applyPrice('BTC', p);
+    }
+    const eth = this.quotes.get('ETH/USD');
+    if (!eth || eth.isUnavailable || eth.price <= 0) {
+      const cb = await this.getJson('https://api.coinbase.com/v2/prices/ETH-USD/spot');
+      const p = parseFloat(cb?.data?.amount);
+      if (Number.isFinite(p) && p > 0) applyPrice('ETH/USD', p);
+    }
   }
 
   private async fetchTradingViewData(): Promise<void> {
@@ -929,10 +1049,10 @@ class MarketDataService {
         ]),
       ]);
 
-      const blocked = responses.some((r) => r.rateLimited);
-      if (blocked) {
+      const allBlocked = responses.every((r) => r.rateLimited);
+      if (allBlocked) {
         this.tvConsecutiveFailures = Math.min(this.tvConsecutiveFailures + 1, 5);
-        const backoffMs = Math.min(900000, 120000 * Math.pow(2, this.tvConsecutiveFailures - 1));
+        const backoffMs = Math.min(300000, 30000 * Math.pow(2, this.tvConsecutiveFailures - 1));
         this.tvBlockedUntil = Date.now() + backoffMs;
         console.warn(`[MarketData] TradingView scanner rate-limited (403/429); backing off ${Math.round(backoffMs / 1000)}s and relying on Yahoo Finance + Binance feeds.`);
         return;
@@ -960,7 +1080,7 @@ class MarketDataService {
         'NYMEX:CL1!': 'USOIL',
       };
 
-      const allResults = responses.flatMap((r) => r.data || []);
+      const allResults = responses.flatMap((r) => (!r.rateLimited && Array.isArray(r.data) ? r.data : []));
       if (allResults.length === 0) return;
 
       this.tvConsecutiveFailures = 0;

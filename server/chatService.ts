@@ -1,12 +1,12 @@
 import WebSocket from 'ws';
 import {
-  SupportChatMessage,
-  SupportChatSession,
+  type SupportChatMessage,
+  type SupportChatSession,
   addChatMessage,
   getChatMessages,
   getChatSessions,
   markChatSessionAsRead,
-} from './db';
+} from './db.ts';
 
 interface ChatWsClient {
   ws: WebSocket;

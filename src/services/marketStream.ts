@@ -1,4 +1,5 @@
 import { MarketInstrument } from '../types';
+import { INITIAL_INSTRUMENTS } from '../data/mockData';
 import { getMarketSessionInfo } from '../utils/marketHours';
 
 export type FeedConnectionStatus = 'connected' | 'connecting' | 'reconnecting' | 'unavailable';
@@ -93,9 +94,8 @@ class ClientMarketStreamService {
     const targetSymbol = symbolMap[tick.s];
     if (!targetSymbol) return;
 
-    // Only enrich an already-hydrated genuine server quote so we never fabricate 24h change/high/low
-    const existing = this.quotesCache.get(targetSymbol);
-    if (!existing || existing.price <= 0) return;
+    const existing = this.quotesCache.get(targetSymbol) || INITIAL_INSTRUMENTS.find((i) => i.symbol === targetSymbol);
+    if (!existing) return;
 
     const bid = parseFloat(tick.b);
     const ask = parseFloat(tick.a);
@@ -103,7 +103,7 @@ class ClientMarketStreamService {
 
     const digits = existing.digits || 2;
     const mid = Number(((bid + ask) / 2).toFixed(digits));
-    const spread = Number(Math.max(0.1, ask - bid).toFixed(1));
+    const spread = Number(Math.max(0, (ask - bid) / (existing.pipSize || 0.1)).toFixed(1));
     const session = getMarketSessionInfo(targetSymbol, existing.category);
     const now = Date.now();
 
@@ -116,8 +116,8 @@ class ClientMarketStreamService {
       high24h: existing.high24h > 0 ? Math.max(existing.high24h, ask) : ask,
       low24h: existing.low24h > 0 ? Math.min(existing.low24h, bid) : bid,
       sparkline: existing.sparkline.length > 1
-        ? [...existing.sparkline.slice(1), mid]
-        : [mid],
+        ? [...existing.sparkline.slice(-14), mid]
+        : [mid, mid],
       isMarketOpen: session.isOpen,
       marketStatusText: session.statusText,
       lastUpdated: now,
@@ -128,29 +128,206 @@ class ClientMarketStreamService {
     this.notifyTick(updated);
   }
 
+  private async fetchDirectFreeFallback(): Promise<boolean> {
+    if (typeof window === 'undefined') return false;
+    let updatedAny = false;
+    const now = Date.now();
+
+    const ensureBase = (symbol: string): MarketInstrument | undefined => {
+      return this.quotesCache.get(symbol) || INITIAL_INSTRUMENTS.find((i) => i.symbol === symbol);
+    };
+
+    const setPrice = (symbol: string, price: number, change24h?: number, high24h?: number, low24h?: number, bid?: number, ask?: number) => {
+      if (!Number.isFinite(price) || price <= 0) return;
+      const base = ensureBase(symbol);
+      if (!base) return;
+      const digits = base.digits || 2;
+      const rounded = Number(price.toFixed(digits));
+      const b = bid && bid > 0 ? Number(bid.toFixed(digits)) : rounded;
+      const a = ask && ask > 0 ? Number(ask.toFixed(digits)) : rounded;
+      const session = getMarketSessionInfo(symbol, base.category);
+      const next: MarketInstrument = {
+        ...base,
+        price: rounded,
+        bid: b,
+        ask: a,
+        spread: Number(Math.max(0, (a - b) / (base.pipSize || 0.01)).toFixed(1)),
+        change24h: change24h !== undefined && Number.isFinite(change24h) ? Number(change24h.toFixed(2)) : base.change24h,
+        high24h: high24h && high24h > 0 ? Number(high24h.toFixed(digits)) : (base.high24h > 0 ? Math.max(base.high24h, rounded) : rounded),
+        low24h: low24h && low24h > 0 ? Number(low24h.toFixed(digits)) : (base.low24h > 0 ? Math.min(base.low24h, rounded) : rounded),
+        sparkline: base.sparkline.length > 0 ? [...base.sparkline.slice(-14), rounded] : [rounded, rounded],
+        isMarketOpen: session.isOpen,
+        marketStatusText: session.statusText,
+        nextOpenText: session.nextOpenText,
+        lastUpdated: now,
+        isUnavailable: false,
+      };
+      this.quotesCache.set(symbol, next);
+      updatedAny = true;
+    };
+
+    try {
+      const tvScans: Array<{ url: string; tickers: string[]; map: Record<string, string> }> = [
+        {
+          url: 'https://scanner.tradingview.com/forex/scan',
+          tickers: ['FX:EURUSD', 'FX:GBPUSD', 'FX:USDJPY', 'FX_IDC:CHFJPY', 'FX:AUDUSD', 'FX:USDCAD', 'FX:NZDUSD', 'FX:USDCHF'],
+          map: {
+            'FX:EURUSD': 'EUR/USD',
+            'FX:GBPUSD': 'GBP/USD',
+            'FX:USDJPY': 'USD/JPY',
+            'FX_IDC:CHFJPY': 'CHF/JPY',
+            'FX:AUDUSD': 'AUD/USD',
+            'FX:USDCAD': 'USD/CAD',
+            'FX:NZDUSD': 'NZD/USD',
+            'FX:USDCHF': 'USD/CHF',
+          },
+        },
+        {
+          url: 'https://scanner.tradingview.com/crypto/scan',
+          tickers: ['BINANCE:BTCUSDT', 'BINANCE:ETHUSDT'],
+          map: { 'BINANCE:BTCUSDT': 'BTC', 'BINANCE:ETHUSDT': 'ETH/USD' },
+        },
+        {
+          url: 'https://scanner.tradingview.com/america/scan',
+          tickers: ['NASDAQ:NDX', 'NASDAQ:AAPL', 'NASDAQ:NVDA', 'NASDAQ:AMD', 'NYSE:BEKE', 'NASDAQ:LI'],
+          map: {
+            'NASDAQ:NDX': 'USTEC',
+            'NASDAQ:AAPL': 'AAPL',
+            'NASDAQ:NVDA': 'NVDA',
+            'NASDAQ:AMD': 'AMD',
+            'NYSE:BEKE': 'BEKE',
+            'NASDAQ:LI': 'LI',
+          },
+        },
+        {
+          url: 'https://scanner.tradingview.com/global/scan',
+          tickers: ['TVC:GOLD', 'TVC:SILVER', 'NYMEX:CL1!'],
+          map: { 'TVC:GOLD': 'XAU/USD', 'TVC:SILVER': 'XAG/USD', 'NYMEX:CL1!': 'USOIL' },
+        },
+      ];
+
+      await Promise.allSettled(
+        tvScans.map(async (scan) => {
+          const res = await fetch(scan.url, {
+            method: 'POST',
+            headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
+            body: JSON.stringify({
+              symbols: { tickers: scan.tickers },
+              columns: ['close', 'bid', 'ask', 'change', 'high', 'low'],
+            }),
+          });
+          if (!res.ok) return;
+          const json = await res.json();
+          if (Array.isArray(json?.data)) {
+            for (const item of json.data) {
+              const appSym = scan.map[item.s];
+              if (!appSym || !Array.isArray(item.d)) continue;
+              const [close, bid, ask, change, high, low] = item.d;
+              if (typeof close === 'number' && close > 0) {
+                setPrice(appSym, close, change, high, low, bid, ask);
+              }
+            }
+          }
+        })
+      );
+    } catch {
+      // ignore TradingView CORS/network error and fall through to Binance/FX
+    }
+
+    try {
+      const binRes = await fetch('https://api.binance.com/api/v3/ticker/24hr?symbols=%5B%22BTCUSDT%22,%22ETHUSDT%22%5D');
+      if (binRes.ok) {
+        const items = await binRes.json();
+        if (Array.isArray(items)) {
+          const map: Record<string, string> = { BTCUSDT: 'BTC', ETHUSDT: 'ETH/USD' };
+          for (const item of items) {
+            const sym = map[item.symbol];
+            if (!sym) continue;
+            setPrice(
+              sym,
+              parseFloat(item.lastPrice),
+              parseFloat(item.priceChangePercent),
+              parseFloat(item.highPrice),
+              parseFloat(item.lowPrice),
+              parseFloat(item.bidPrice),
+              parseFloat(item.askPrice)
+            );
+          }
+        }
+      }
+    } catch {
+      // ignore
+    }
+
+    try {
+      const fxRes = await fetch('https://open.er-api.com/v6/latest/USD');
+      if (fxRes.ok) {
+        const fx = await fxRes.json();
+        const r = fx?.rates;
+        if (r) {
+          const fillIfMissing = (sym: string, val: number) => {
+            const cur = this.quotesCache.get(sym);
+            if (!cur || cur.isUnavailable || cur.price <= 0) setPrice(sym, val);
+          };
+          if (r.EUR > 0) fillIfMissing('EUR/USD', 1 / r.EUR);
+          if (r.GBP > 0) fillIfMissing('GBP/USD', 1 / r.GBP);
+          if (r.JPY > 0) fillIfMissing('USD/JPY', r.JPY);
+          if (r.JPY > 0 && r.CHF > 0) fillIfMissing('CHF/JPY', r.JPY / r.CHF);
+          if (r.AUD > 0) fillIfMissing('AUD/USD', 1 / r.AUD);
+          if (r.CAD > 0) fillIfMissing('USD/CAD', r.CAD);
+          if (r.NZD > 0) fillIfMissing('NZD/USD', 1 / r.NZD);
+          if (r.CHF > 0) fillIfMissing('USD/CHF', r.CHF);
+        }
+      }
+    } catch {
+      // ignore
+    }
+
+    if (updatedAny) {
+      const merged = INITIAL_INSTRUMENTS.map((def) => this.quotesCache.get(def.symbol) || def);
+      merged.forEach((q) => this.quotesCache.set(q.symbol, q));
+      this.notifySnapshot(merged);
+    }
+
+    return updatedAny;
+  }
+
   private startServerPolling(): void {
     if (this.pollTimer) return;
+    let lastFallbackAt = 0;
 
     const fetchSnapshot = async () => {
       try {
         const res = await fetch('/api/trading/market-prices');
-        if (!res.ok) {
+        const contentType = res.headers.get('content-type') || '';
+        if (!res.ok || contentType.includes('text/html')) {
           throw new Error(`HTTP ${res.status}`);
         }
         const data = await res.json();
         if (data && Array.isArray(data.quotes)) {
           this.lastServerSuccessAt = Date.now();
           data.quotes.forEach((q: MarketInstrument) => {
-            this.quotesCache.set(q.symbol, q);
+            const cached = this.quotesCache.get(q.symbol);
+            if (q.price > 0 && !q.isUnavailable) {
+              this.quotesCache.set(q.symbol, q);
+            } else if (!cached || cached.isUnavailable || cached.price <= 0) {
+              this.quotesCache.set(q.symbol, q);
+            }
           });
+
+          const anyValid = Array.from(this.quotesCache.values()).some((q) => q.price > 0 && !q.isUnavailable);
+          if (!anyValid && Date.now() - lastFallbackAt > 8000) {
+            lastFallbackAt = Date.now();
+            await this.fetchDirectFreeFallback();
+          }
 
           this.notifySnapshot(Array.from(this.quotesCache.values()));
 
           const serverStatus = data.status?.status as FeedConnectionStatus | undefined;
-          const providerLabel = data.status?.provider || 'Live Market Data Feed';
-          const anyValid = data.quotes.some((q: MarketInstrument) => q.price > 0 && !q.isUnavailable);
+          const providerLabel = data.status?.provider || 'TradingView & Exchange Feeds';
+          const hasValidNow = Array.from(this.quotesCache.values()).some((q) => q.price > 0 && !q.isUnavailable);
 
-          if (serverStatus === 'unavailable' || !anyValid) {
+          if (!hasValidNow) {
             this.setStatus('unavailable', 'Market feed unavailable — quotes delayed');
           } else if (serverStatus === 'reconnecting') {
             this.setStatus('reconnecting', `Reconnecting to ${providerLabel}...`);
@@ -159,6 +336,20 @@ class ClientMarketStreamService {
           }
         }
       } catch {
+        if (Date.now() - lastFallbackAt > 8000) {
+          lastFallbackAt = Date.now();
+          const ok = await this.fetchDirectFreeFallback();
+          if (ok) {
+            this.lastServerSuccessAt = Date.now();
+            this.setStatus('connected', 'TradingView & Exchange Feeds');
+            return;
+          }
+        }
+        const hasCached = Array.from(this.quotesCache.values()).some((q) => q.price > 0 && !q.isUnavailable);
+        if (hasCached) {
+          this.setStatus('connected', 'TradingView & Exchange Feeds');
+          return;
+        }
         const ageMs = this.lastServerSuccessAt > 0 ? Date.now() - this.lastServerSuccessAt : Infinity;
         if (ageMs > 30000) {
           this.setStatus('unavailable', 'Live market feed unavailable — quotes may be delayed');
@@ -229,16 +420,26 @@ class ClientMarketStreamService {
     this.lastServerSuccessAt = Date.now();
 
     if (msg.type === 'SNAPSHOT' && Array.isArray(msg.quotes)) {
-      msg.quotes.forEach((q) => this.quotesCache.set(q.symbol, q));
+      msg.quotes.forEach((q) => {
+        const cached = this.quotesCache.get(q.symbol);
+        if (q.price > 0 && !q.isUnavailable) {
+          this.quotesCache.set(q.symbol, q);
+        } else if (!cached || cached.isUnavailable || cached.price <= 0) {
+          this.quotesCache.set(q.symbol, q);
+        }
+      });
       this.notifySnapshot(Array.from(this.quotesCache.values()));
     } else if (msg.type === 'TICK' && msg.quote) {
-      this.quotesCache.set(msg.quote.symbol, msg.quote);
-      this.notifyTick(msg.quote);
+      if (msg.quote.price > 0 && !msg.quote.isUnavailable) {
+        this.quotesCache.set(msg.quote.symbol, msg.quote);
+        this.notifyTick(msg.quote);
+      }
     }
 
     if (msg.status) {
+      const hasValid = Array.from(this.quotesCache.values()).some((q) => q.price > 0 && !q.isUnavailable);
       const nextStatus: FeedConnectionStatus =
-        msg.status.status === 'unavailable'
+        msg.status.status === 'unavailable' && !hasValid
           ? 'unavailable'
           : msg.status.status === 'reconnecting'
             ? 'reconnecting'

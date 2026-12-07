@@ -13,17 +13,17 @@ import {
   deleteField,
   query,
   where,
-  Firestore,
+  type Firestore,
 } from 'firebase/firestore';
-import firebaseConfig from '../firebase-applet-config.json';
+import firebaseConfig from '../firebase-applet-config.json' with { type: 'json' };
 import {
   getInstrumentSpec,
   calculatePositionPnL,
   calculateRequiredMargin,
-  InstrumentSpec,
-  RateMap,
-} from '../src/data/instrumentSpecs';
-import { marketDataService, MarketQuote, checkMarketSession } from './marketData';
+  type InstrumentSpec,
+  type RateMap,
+} from '../src/data/instrumentSpecs.ts';
+import { marketDataService, type MarketQuote, checkMarketSession } from './marketData.ts';
 
 export interface ClientRecord {
   id: string;
@@ -421,15 +421,19 @@ export async function syncFromFirestore(): Promise<void> {
     const clientsSnap = await getDocs(collection(firestoreDb, 'clients'));
     clientsSnap.forEach((d) => {
       const remoteClient = d.data() as ClientRecord;
+      if (!remoteClient || (!remoteClient.id && !remoteClient.email)) return;
+      const remoteEmail = (remoteClient.email || '').trim().toLowerCase();
       const idx = db.clients.findIndex(
-        (c) => c.id === remoteClient.id || c.email.trim().toLowerCase() === remoteClient.email.trim().toLowerCase()
+        (c) =>
+          (remoteClient.id && c.id === remoteClient.id) ||
+          (remoteEmail && (c.email || '').trim().toLowerCase() === remoteEmail)
       );
       if (idx !== -1) {
         // Once verified = true, it must remain true unless an authorized backend/admin action explicitly changes it.
         const isVerified = Boolean(db.clients[idx].isVerified || remoteClient.isVerified);
         const kycStatus = isVerified ? 'approved' : (remoteClient.kycStatus || db.clients[idx].kycStatus || 'not_started');
         db.clients[idx] = { ...db.clients[idx], ...remoteClient, isVerified, kycStatus };
-      } else {
+      } else if (remoteClient.id && remoteEmail) {
         db.clients.push(remoteClient);
       }
       dirty = true;
@@ -648,7 +652,10 @@ export async function getClientByEmail(emailOrIdentifier: string): Promise<Clien
           isVerified,
           kycStatus,
         };
-        const idx = db.clients.findIndex((c) => c.id === remote.id || c.email.trim().toLowerCase() === remote.email.trim().toLowerCase());
+        const remoteEmail = (remote.email || '').trim().toLowerCase();
+        const idx = db.clients.findIndex(
+          (c) => c.id === remote.id || (remoteEmail && (c.email || '').trim().toLowerCase() === remoteEmail)
+        );
         if (idx !== -1) {
           db.clients[idx] = merged;
         } else {

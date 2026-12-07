@@ -1,4 +1,4 @@
-import express, { Request, Response, NextFunction } from 'express';
+import express, { type Request, type Response, type NextFunction } from 'express';
 import jwt from 'jsonwebtoken';
 import {
   getAllClients,
@@ -37,10 +37,10 @@ import {
   getUserTransactions,
   recordUserWithdrawal,
   recordUserTransfer,
-} from './db';
-import { marketDataService, checkMarketSession } from './marketData';
-import { chatService } from './chatService';
-import { tradeSyncService } from './tradeSync';
+} from './db.ts';
+import { marketDataService, checkMarketSession } from './marketData.ts';
+import { chatService } from './chatService.ts';
+import { tradeSyncService } from './tradeSync.ts';
 
 const JWT_SECRET = process.env.JWT_SECRET || 'apex-markets-institutional-secret-jwt-key-2026';
 

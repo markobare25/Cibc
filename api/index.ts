@@ -1,7 +1,7 @@
 import express from 'express';
 import cors from 'cors';
-import { apiRouter } from '../server/api';
-import { marketDataService } from '../server/marketData';
+import { apiRouter } from '../server/api.ts';
+import { marketDataService } from '../server/marketData.ts';
 
 const app = express();
 

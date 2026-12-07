@@ -661,13 +661,22 @@ export const TradingProvider: React.FC<{ children: ReactNode }> = ({ children })
       };
     };
 
+    const mergeSnapshots = (prev: MarketInstrument[], incoming: MarketInstrument[]) => {
+      const prevMap = new Map(prev.map((i) => [i.symbol, i]));
+      const favMap = new Map(prev.map((i) => [i.symbol, i.isFavorite]));
+      return incoming.map((q) => {
+        const existing = prevMap.get(q.symbol);
+        if (existing && existing.price > 0 && !existing.isUnavailable && (q.price <= 0 || q.isUnavailable)) {
+          return existing;
+        }
+        return mapQuoteWithFavorites(q, favMap);
+      });
+    };
+
     // 1. Initial REST snapshot for instant paint
     tradingApi.getMarketPrices().then((res) => {
       if (res && res.quotes && res.quotes.length > 0) {
-        setInstruments((prev) => {
-          const favMap = new Map(prev.map((i) => [i.symbol, i.isFavorite]));
-          return res.quotes.map((q: MarketInstrument) => mapQuoteWithFavorites(q, favMap));
-        });
+        setInstruments((prev) => mergeSnapshots(prev, res.quotes));
       }
     }).catch(() => null);
 
@@ -678,10 +687,7 @@ export const TradingProvider: React.FC<{ children: ReactNode }> = ({ children })
     });
 
     const unsubSnapshot = clientMarketStream.onSnapshot((quotes) => {
-      setInstruments((prev) => {
-        const favMap = new Map(prev.map((i) => [i.symbol, i.isFavorite]));
-        return quotes.map((q) => mapQuoteWithFavorites(q, favMap));
-      });
+      setInstruments((prev) => mergeSnapshots(prev, quotes));
     });
 
     const unsubTick = clientMarketStream.onTick((quote) => {

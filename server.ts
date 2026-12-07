@@ -5,10 +5,10 @@ import path from 'path';
 import fs from 'fs';
 import { fileURLToPath } from 'url';
 import { WebSocketServer } from 'ws';
-import { apiRouter, resolveUserFromToken } from './server/api';
-import { marketDataService } from './server/marketData';
-import { chatService } from './server/chatService';
-import { tradeSyncService } from './server/tradeSync';
+import { apiRouter, resolveUserFromToken } from './server/api.ts';
+import { marketDataService } from './server/marketData.ts';
+import { chatService } from './server/chatService.ts';
+import { tradeSyncService } from './server/tradeSync.ts';
 import dotenv from 'dotenv';
 
 dotenv.config();
