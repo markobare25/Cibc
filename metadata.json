@@ -1,0 +1,6 @@
+{
+  "name": "ApexMarkets - Professional CFD & Forex Trading Platform",
+  "description": "Next-generation institutional-grade CFD and Forex trading platform with real-time markets, charting, copy trading, and multi-asset accounts.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

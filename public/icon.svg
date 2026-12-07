@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <rect width="512" height="512" rx="112" fill="#A81932"/>
+  <g transform="translate(86, 106) scale(1.47826)">
+    <!-- Silver Left Chevron -->
+    <path
+      d="M 93 0
+         L 114 36
+         L 65 101
+         L 114 165
+         L 93 202
+         L 74 202
+         Q 65 202 59 195
+         L 5 107
+         Q 0 101 5 95
+         L 59 7
+         Q 65 0 74 0
+         Z"
+      fill="#D4D6DA"
+    />
+    <!-- White Right Chevron -->
+    <path
+      d="M 93 0
+         L 154 0
+         Q 163 0 169 7
+         L 225 95
+         Q 230 101 225 107
+         L 169 195
+         Q 163 202 154 202
+         L 93 202
+         L 114 165
+         L 159 101
+         L 114 36
+         Z"
+      fill="#FFFFFF"
+    />
+  </g>
+</svg>

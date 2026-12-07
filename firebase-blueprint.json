@@ -1,0 +1,222 @@
+{
+  "entities": {
+    "Client": {
+      "title": "Client",
+      "description": "Registered trading client profile, verification status and balance",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "fullName": { "type": "string" },
+        "email": { "type": "string" },
+        "phone": { "type": "string" },
+        "passwordHash": { "type": "string" },
+        "balance": { "type": "number" },
+        "currency": { "type": "string" },
+        "registrationDate": { "type": "string" },
+        "joinedDate": { "type": "string" },
+        "isVerified": { "type": "boolean" },
+        "kycStatus": { "type": "string", "enum": ["not_started", "in_progress", "approved"] },
+        "country": { "type": "string" },
+        "accountNumber": { "type": "string" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" },
+        "role": { "type": "string", "enum": ["client"] },
+        "referralCode": { "type": "string" },
+        "referredBy": { "type": "string" },
+        "referralCount": { "type": "number" },
+        "referralBalance": { "type": "number" },
+        "referralProfit": { "type": "number" },
+        "firstDepositBonusClaimed": { "type": "boolean" },
+        "firstDepositBonusAmount": { "type": "number" },
+        "bonusBalance": { "type": "number" },
+        "demoBalance": { "type": "number" },
+        "favorites": { "type": "array", "items": { "type": "string" } }
+      },
+      "required": ["id", "fullName", "email", "phone", "balance", "isVerified", "kycStatus", "accountNumber", "role"]
+    },
+    "BalanceTransaction": {
+      "title": "BalanceTransaction",
+      "description": "Audit record of wallet balance adjustments",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "clientId": { "type": "string" },
+        "clientEmail": { "type": "string" },
+        "type": { "type": "string", "enum": ["deposit", "withdrawal", "adjustment"] },
+        "amount": { "type": "number" },
+        "previousBalance": { "type": "number" },
+        "newBalance": { "type": "number" },
+        "note": { "type": "string" },
+        "performedBy": { "type": "string" },
+        "timestamp": { "type": "string" }
+      },
+      "required": ["id", "clientId", "amount", "previousBalance", "newBalance", "timestamp"]
+    },
+    "Admin": {
+      "title": "Admin",
+      "description": "Administrator account credentials and role",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "email": { "type": "string" },
+        "passwordHash": { "type": "string" },
+        "role": { "type": "string", "enum": ["admin"] },
+        "lastLogin": { "type": "string" }
+      },
+      "required": ["id", "email", "role"]
+    },
+    "Position": {
+      "title": "Position",
+      "description": "Active open trading position",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "userId": { "type": "string" },
+        "accountId": { "type": "string" },
+        "accountType": { "type": "string", "enum": ["real", "demo"] },
+        "environment": { "type": "string", "enum": ["real", "demo"] },
+        "symbol": { "type": "string" },
+        "type": { "type": "string", "enum": ["BUY", "SELL"] },
+        "volume": { "type": "number" },
+        "openPrice": { "type": "number" },
+        "currentPrice": { "type": "number" },
+        "sl": { "type": "number" },
+        "tp": { "type": "number" },
+        "pnl": { "type": "number" },
+        "netPnl": { "type": "number" },
+        "margin": { "type": "number" },
+        "swap": { "type": "number" },
+        "closePrice": { "type": "number" },
+        "openTime": { "type": "string" },
+        "openedAt": { "type": "string" },
+        "updatedAt": { "type": "string" },
+        "closedAt": { "type": "string" },
+        "clientOrderId": { "type": "string" },
+        "status": { "type": "string", "enum": ["OPEN", "CLOSED"] }
+      },
+      "required": ["id", "userId", "symbol", "type", "volume", "openPrice", "status"]
+    },
+    "PendingOrder": {
+      "title": "PendingOrder",
+      "description": "Pending limit or stop order",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "userId": { "type": "string" },
+        "accountId": { "type": "string" },
+        "accountType": { "type": "string", "enum": ["real", "demo"] },
+        "environment": { "type": "string", "enum": ["real", "demo"] },
+        "symbol": { "type": "string" },
+        "type": { "type": "string", "enum": ["BUY_LIMIT", "SELL_LIMIT", "BUY_STOP", "SELL_STOP"] },
+        "volume": { "type": "number" },
+        "orderPrice": { "type": "number" },
+        "currentPrice": { "type": "number" },
+        "sl": { "type": "number" },
+        "tp": { "type": "number" },
+        "status": { "type": "string", "enum": ["PENDING", "TRIGGERED", "CANCELLED"] },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["id", "userId", "symbol", "type", "volume", "orderPrice", "status"]
+    },
+    "ClosedTrade": {
+      "title": "ClosedTrade",
+      "description": "Historical closed trade record with realized PnL",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "userId": { "type": "string" },
+        "accountId": { "type": "string" },
+        "accountType": { "type": "string", "enum": ["real", "demo"] },
+        "environment": { "type": "string", "enum": ["real", "demo"] },
+        "symbol": { "type": "string" },
+        "type": { "type": "string", "enum": ["BUY", "SELL"] },
+        "volume": { "type": "number" },
+        "openPrice": { "type": "number" },
+        "closePrice": { "type": "number" },
+        "pnl": { "type": "number" },
+        "netPnl": { "type": "number" },
+        "fees": { "type": "number" },
+        "swap": { "type": "number" },
+        "openTime": { "type": "string" },
+        "closeTime": { "type": "string" },
+        "openedAt": { "type": "string" },
+        "closedAt": { "type": "string" },
+        "status": { "type": "string", "enum": ["CLOSED"] }
+      },
+      "required": ["id", "userId", "symbol", "type", "volume", "openPrice", "closePrice", "pnl", "status"]
+    },
+    "SupportChatMessage": {
+      "title": "SupportChatMessage",
+      "description": "Real-time support desk message between client and institutional support desk",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "clientId": { "type": "string" },
+        "clientName": { "type": "string" },
+        "accountNumber": { "type": "string" },
+        "sender": { "type": "string", "enum": ["client", "admin"] },
+        "senderName": { "type": "string" },
+        "text": { "type": "string" },
+        "timestamp": { "type": "string" },
+        "readByClient": { "type": "boolean" },
+        "readByAdmin": { "type": "boolean" },
+        "createdAt": { "type": "number" }
+      },
+      "required": ["id", "clientId", "sender", "text", "timestamp", "createdAt"]
+    },
+    "SupportChatSession": {
+      "title": "SupportChatSession",
+      "description": "Active client support chat session metadata and unread counts",
+      "type": "object",
+      "properties": {
+        "clientId": { "type": "string" },
+        "clientName": { "type": "string" },
+        "clientEmail": { "type": "string" },
+        "accountNumber": { "type": "string" },
+        "lastMessage": { "type": "string" },
+        "lastMessageSender": { "type": "string", "enum": ["client", "admin"] },
+        "lastMessageTimestamp": { "type": "string" },
+        "lastMessageAt": { "type": "number" },
+        "unreadCountAdmin": { "type": "number" },
+        "unreadCountClient": { "type": "number" },
+        "status": { "type": "string", "enum": ["active", "resolved"] }
+      },
+      "required": ["clientId", "clientName", "lastMessage", "lastMessageSender", "lastMessageAt", "status"]
+    }
+  },
+  "firestore": {
+    "/clients/{clientId}": {
+      "schema": "Client",
+      "description": "Collection of client user documents"
+    },
+    "/transactions/{txnId}": {
+      "schema": "BalanceTransaction",
+      "description": "Audit transactions of client balance updates"
+    },
+    "/admins/{adminId}": {
+      "schema": "Admin",
+      "description": "Administrator account document"
+    },
+    "/positions/{positionId}": {
+      "schema": "Position",
+      "description": "Active open trade positions"
+    },
+    "/pendingOrders/{orderId}": {
+      "schema": "PendingOrder",
+      "description": "Pending limit and stop orders"
+    },
+    "/tradeHistory/{tradeId}": {
+      "schema": "ClosedTrade",
+      "description": "Historical closed trade records"
+    },
+    "/chatMessages/{messageId}": {
+      "schema": "SupportChatMessage",
+      "description": "Support chat messages"
+    },
+    "/chatSessions/{clientId}": {
+      "schema": "SupportChatSession",
+      "description": "Support chat session threads"
+    }
+  }
+}

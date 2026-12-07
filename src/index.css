@@ -1,0 +1,36 @@
+@import "tailwindcss";
+
+@layer base {
+  :root {
+    --brand-burgundy: #A81932;
+    --brand-burgundy-hover: #8F152A;
+    --brand-burgundy-subtle: #FDF2F4;
+    --brand-dark: #222222;
+    --brand-card-bg: #FFFFFF;
+    --brand-subtle: #F8F9FA;
+    --brand-border: #E0E0E0;
+    --up-green: #10B981;
+    --down-red: #EF4444;
+  }
+
+  body {
+    font-family: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+    background-color: #F8F9FA;
+    color: #222222;
+    -webkit-tap-highlight-color: transparent;
+  }
+}
+
+/* Custom scrollbar hiding */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Tabular figures for all financial stats */
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
