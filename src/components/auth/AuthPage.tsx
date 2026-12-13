@@ -12,20 +12,35 @@ import {
   AlertCircle,
   CheckCircle2,
   ChevronDown,
+  ArrowLeft,
   ArrowRight,
   RefreshCw,
 } from 'lucide-react';
 
-export const AuthPage: React.FC = () => {
+interface AuthPageProps {
+  initialTab?: 'signin' | 'signup';
+  onBackToHome?: () => void;
+}
+
+export const AuthPage: React.FC<AuthPageProps> = ({ initialTab, onBackToHome }) => {
   const { login, register, setIsLiveChatOpen } = useTrading();
 
   const [activeTab, setActiveTab] = useState<'signin' | 'signup'>(() => {
+    if (initialTab) return initialTab;
     if (typeof window !== 'undefined') {
       const path = window.location.pathname.toLowerCase();
       if (path === '/register' || path === '/signup') return 'signup';
     }
     return 'signin';
   });
+
+  React.useEffect(() => {
+    if (initialTab) {
+      setActiveTab(initialTab);
+      setErrorMsg('');
+      setConflictField(null);
+    }
+  }, [initialTab]);
 
   React.useEffect(() => {
     const handleUrlChange = () => {
@@ -167,20 +182,37 @@ export const AuthPage: React.FC = () => {
   return (
     <div className="flex-1 w-full bg-[#F8F9FA] flex flex-col justify-between p-4 sm:p-6 md:p-10 select-none relative max-w-xl mx-auto">
       {/* Top Header */}
-      <div className="flex items-center justify-between pb-6">
-        {/* Brand wordmark */}
-        <div className="flex items-center gap-2.5">
-          <ExnessLogo size="md" />
-          <span className="text-xl font-black tracking-tight text-[#222222]">
-            CIBC<span className="text-[#A81932]">MARKETS</span>
-          </span>
+      <div className="flex items-center justify-between pb-6 gap-3">
+        {/* Brand wordmark + Back to Home */}
+        <div className="flex items-center gap-3 min-w-0">
+          {onBackToHome && (
+            <button
+              type="button"
+              onClick={onBackToHome}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-[#E0E0E0] bg-white hover:bg-slate-50 text-xs font-semibold text-[#222222] transition-colors cursor-pointer shrink-0"
+              title="Back to Home"
+            >
+              <ArrowLeft size={14} className="text-[#A81932]" />
+              <span>Home</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={onBackToHome}
+            className={`flex items-center gap-2.5 text-left ${onBackToHome ? 'cursor-pointer' : 'cursor-default'}`}
+          >
+            <ExnessLogo size="md" />
+            <span className="text-xl font-black tracking-tight text-[#222222]">
+              CIBC<span className="text-[#A81932]">MARKETS</span>
+            </span>
+          </button>
         </div>
 
         {/* Language selector */}
-        <div className="relative">
+        <div className="relative shrink-0">
           <button
             onClick={() => setShowLanguageDropdown(!showLanguageDropdown)}
-            className="flex items-center gap-1.5 text-slate-700 hover:text-black p-1.5 rounded-lg hover:bg-slate-100 transition-colors"
+            className="flex items-center gap-1.5 text-slate-700 hover:text-black p-1.5 rounded-lg hover:bg-slate-100 transition-colors cursor-pointer"
           >
             <Globe size={18} />
             <span className="text-xs font-semibold">{selectedLang}</span>

@@ -1,6 +1,7 @@
 import React from 'react';
 import { TradingProvider, useTrading } from './context/TradingContext';
 import { AuthPage } from './components/auth/AuthPage';
+import { PublicHomepage } from './components/home/PublicHomepage';
 import { TopBar } from './components/navigation/TopBar';
 import { BottomNav } from './components/navigation/BottomNav';
 import { DesktopSidebar } from './components/navigation/DesktopSidebar';
@@ -54,7 +55,16 @@ const MainAppContent: React.FC = () => {
     setIsAddDemoBalanceOpen,
   } = useTrading();
 
-  // Authentication Route Guard Middleware
+  const [publicView, setPublicView] = React.useState<'home' | 'login' | 'register'>(() => {
+    if (typeof window !== 'undefined') {
+      const path = window.location.pathname.toLowerCase();
+      if (path === '/login' || path === '/signin') return 'login';
+      if (path === '/register' || path === '/signup') return 'register';
+    }
+    return 'home';
+  });
+
+  // Public Homepage & Authentication Route Guard Middleware
   React.useEffect(() => {
     if (typeof window === 'undefined') return;
 
@@ -66,16 +76,24 @@ const MainAppContent: React.FC = () => {
         return;
       }
 
-      const isAuthRoute = path === '/login' || path === '/signin' || path === '/register' || path === '/signup';
+      const isLoginRoute = path === '/login' || path === '/signin';
+      const isRegisterRoute = path === '/register' || path === '/signup';
+      const isAuthRoute = isLoginRoute || isRegisterRoute;
 
       if (!isAuthenticated) {
-        // Unauthenticated users attempting to access dashboard routes (e.g. '/', '/accounts', '/trade', etc.)
-        // are immediately redirected to /login (or preserved if already on /register)
-        if (!isAuthRoute && window.location.protocol !== 'file:') {
-          try {
-            window.history.replaceState(null, '', '/login');
-          } catch {
-            // ignore in restricted WebViews
+        if (isRegisterRoute) {
+          setPublicView('register');
+        } else if (isLoginRoute) {
+          setPublicView('login');
+        } else {
+          setPublicView('home');
+          // Normalize unknown protected routes back to public homepage '/'
+          if (path !== '/' && window.location.protocol !== 'file:') {
+            try {
+              window.history.replaceState(null, '', '/');
+            } catch {
+              // ignore in restricted WebViews
+            }
           }
         }
       } else {
@@ -95,6 +113,36 @@ const MainAppContent: React.FC = () => {
     return () => window.removeEventListener('popstate', enforceRouteProtection);
   }, [isAuthenticated]);
 
+  const navigatePublicAuth = React.useCallback((tab: 'signin' | 'signup') => {
+    const nextView = tab === 'signup' ? 'register' : 'login';
+    const targetPath = tab === 'signup' ? '/register' : '/login';
+    setPublicView(nextView);
+    if (typeof window !== 'undefined') {
+      if (window.location.protocol !== 'file:') {
+        try {
+          window.history.pushState(null, '', targetPath);
+        } catch {
+          // ignore in restricted WebViews
+        }
+      }
+      window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+    }
+  }, []);
+
+  const navigateBackHome = React.useCallback(() => {
+    setPublicView('home');
+    if (typeof window !== 'undefined') {
+      if (window.location.protocol !== 'file:') {
+        try {
+          window.history.pushState(null, '', '/');
+        } catch {
+          // ignore in restricted WebViews
+        }
+      }
+      window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+    }
+  }, []);
+
   // Route to Admin Dashboard at /admin
   if (isAdminRoute) {
     return (
@@ -112,7 +160,14 @@ const MainAppContent: React.FC = () => {
       <div className="min-h-screen bg-[#F8F9FA] flex flex-col">
         <TopAppDownloadBanner />
         <div className="flex-1 flex flex-col">
-          <AuthPage />
+          {publicView === 'home' ? (
+            <PublicHomepage onNavigateAuth={navigatePublicAuth} />
+          ) : (
+            <AuthPage
+              initialTab={publicView === 'register' ? 'signup' : 'signin'}
+              onBackToHome={navigateBackHome}
+            />
+          )}
         </div>
         <LiveChatWidget />
         <IdentityVerificationModal />
