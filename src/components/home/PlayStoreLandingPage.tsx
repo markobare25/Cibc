@@ -161,7 +161,10 @@ export const PlayStoreLandingPage: React.FC<PlayStoreLandingPageProps> = ({
           rating,
         });
         if (append) {
-          setReviews((prev) => [...prev, ...res.reviews]);
+          setReviews((prev) => {
+            const seen = new Set(prev.map((item) => item.id));
+            return [...prev, ...res.reviews.filter((item) => !seen.has(item.id))];
+          });
         } else {
           setReviews(res.reviews);
         }

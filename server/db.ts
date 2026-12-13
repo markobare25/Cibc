@@ -24,6 +24,7 @@ import {
   type RateMap,
 } from '../src/data/instrumentSpecs.ts';
 import { marketDataService, type MarketQuote, checkMarketSession } from './marketData.ts';
+import { SEEDED_APP_REVIEWS } from './seedReviews.ts';
 
 export interface ClientRecord {
   id: string;
@@ -218,6 +219,7 @@ interface DatabaseSchema {
   chatSessions?: SupportChatSession[];
   chatMessages?: SupportChatMessage[];
   appReviews?: AppReviewRecord[];
+  reviewsSeeded?: boolean;
 }
 
 // --------------------------------------------------------------------------
@@ -310,6 +312,7 @@ function getDbFilePath(): string {
 
 // Memory cache for superfast response times with disk persistence
 let dbCache: DatabaseSchema | null = null;
+let lastReviewsFirestoreSync = 0;
 
 function getInitialData(): DatabaseSchema {
   const adminEmail = 'kipkemoiharon4@gmail.com';
@@ -391,6 +394,19 @@ export function loadDatabase(): DatabaseSchema {
       if (!parsed.chatMessages) parsed.chatMessages = [];
       if (!parsed.appReviews) parsed.appReviews = [];
 
+      if (!parsed.reviewsSeeded) {
+        const existingIds = new Set(parsed.appReviews.map((r) => r.id));
+        for (const seed of SEEDED_APP_REVIEWS) {
+          if (!existingIds.has(seed.id)) {
+            parsed.appReviews.push(seed);
+          }
+        }
+        parsed.reviewsSeeded = true;
+        dbCache = parsed;
+        saveDatabase(parsed);
+        return dbCache;
+      }
+
       dbCache = parsed;
       return dbCache;
     }
@@ -407,7 +423,8 @@ export function loadDatabase(): DatabaseSchema {
   dbCache.pendingOrders = [];
   dbCache.chatSessions = [];
   dbCache.chatMessages = [];
-  dbCache.appReviews = [];
+  dbCache.appReviews = [...SEEDED_APP_REVIEWS];
+  dbCache.reviewsSeeded = true;
   saveDatabase(dbCache);
   return dbCache;
 }
@@ -566,10 +583,12 @@ export async function syncFromFirestore(): Promise<void> {
 
     // 7. Pull app reviews from Firestore
     const reviewsSnap = await getDocs(collection(firestoreDb, 'app_reviews'));
+    const remoteReviewIds = new Set<string>();
     reviewsSnap.forEach((d) => {
       const remoteReview = d.data() as AppReviewRecord;
       if (!db.appReviews) db.appReviews = [];
       if (!remoteReview?.id) return;
+      remoteReviewIds.add(remoteReview.id);
       const idx = db.appReviews.findIndex((r) => r.id === remoteReview.id);
       if (idx !== -1) {
         db.appReviews[idx] = { ...db.appReviews[idx], ...remoteReview };
@@ -581,6 +600,7 @@ export async function syncFromFirestore(): Promise<void> {
 
     if (db.appReviews && db.appReviews.length > 0) {
       for (const rev of db.appReviews) {
+        if (remoteReviewIds.has(rev.id)) continue;
         try {
           const cleanRev = Object.fromEntries(Object.entries(rev).filter(([_, v]) => v !== undefined));
           await setDoc(doc(firestoreDb, 'app_reviews', rev.id), cleanRev, { merge: true });
@@ -589,6 +609,7 @@ export async function syncFromFirestore(): Promise<void> {
         }
       }
     }
+    lastReviewsFirestoreSync = Date.now();
 
     if (dirty) {
       saveDatabase(db);
@@ -3149,7 +3170,9 @@ export async function getAppReviewsSummary(options: {
   const db = loadDatabase();
   if (!db.appReviews) db.appReviews = [];
 
-  if (firestoreDb) {
+  const nowMs = Date.now();
+  if (firestoreDb && nowMs - lastReviewsFirestoreSync > 5 * 60 * 1000) {
+    lastReviewsFirestoreSync = nowMs;
     try {
       const snap = await Promise.race([
         getDocs(collection(firestoreDb, 'app_reviews')),
