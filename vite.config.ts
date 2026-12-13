@@ -67,9 +67,30 @@ export default defineConfig(() => {
           background_color: '#F8F9FA',
           display: 'standalone',
           orientation: 'portrait-primary',
-          start_url: '/',
+          start_url: '/?source=pwa',
           scope: '/',
           categories: ['finance', 'business'],
+          related_applications: [
+            {
+              platform: 'webapp',
+              url: '/manifest.json',
+            },
+          ],
+          prefer_related_applications: false,
+          shortcuts: [
+            {
+              name: 'Live Markets & Trade',
+              short_name: 'Trade',
+              url: '/?source=pwa&dest=trade',
+              icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
+            },
+            {
+              name: 'My Accounts & Wallets',
+              short_name: 'Accounts',
+              url: '/?source=pwa&dest=accounts',
+              icons: [{ src: '/pwa-192x192.png', sizes: '192x192', type: 'image/png' }],
+            },
+          ],
           icons: [
             {
               src: '/pwa-192x192.png',
@@ -90,12 +111,26 @@ export default defineConfig(() => {
               purpose: 'maskable',
             },
           ],
-        },
+          screenshots: [
+            {
+              src: '/assets/app-previews/accounts.jpg',
+              type: 'image/jpeg',
+              form_factor: 'narrow',
+              label: 'Accounts Dashboard and Live Equity',
+            },
+            {
+              src: '/assets/aistudio/Screenshot_20261206_224638_Chrome_f8ab13db.jpg',
+              type: 'image/jpeg',
+              form_factor: 'narrow',
+              label: 'Live CFD and Forex Watchlist',
+            },
+          ],
+        } as any,
         workbox: {
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           navigateFallback: '/index.html',
-          navigateFallbackDenylist: [/^\/api\//, /\/app\.apk$/],
+          navigateFallbackDenylist: [/^\/api\//, /^\/\.well-known\//, /\/app\.apk$/],
           runtimeCaching: [
             {
               urlPattern: /\/api\/.*/i,

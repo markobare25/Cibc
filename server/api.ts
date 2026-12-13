@@ -1,4 +1,5 @@
 import express, { type Request, type Response, type NextFunction } from 'express';
+import crypto from 'crypto';
 import jwt from 'jsonwebtoken';
 import {
   getAllClients,
@@ -37,6 +38,9 @@ import {
   getUserTransactions,
   recordUserWithdrawal,
   recordUserTransfer,
+  getAppReviewsSummary,
+  submitAppReview,
+  voteAppReviewHelpful,
 } from './db.ts';
 import { marketDataService, checkMarketSession } from './marketData.ts';
 import { chatService } from './chatService.ts';
@@ -1042,3 +1046,100 @@ apiRouter.post('/chat/read', async (req: Request, res: Response) => {
   });
 });
 
+// ----------------------------------------------------
+// APP STORE LISTING: RATINGS & REVIEWS (ANTI-SPAM + DB)
+// ----------------------------------------------------
+const reviewRateLimitMap = new Map<string, number[]>();
+
+function isRateLimited(key: string, maxRequests: number, windowMs: number): boolean {
+  const now = Date.now();
+  const timestamps = (reviewRateLimitMap.get(key) || []).filter((t) => now - t < windowMs);
+  if (timestamps.length >= maxRequests) {
+    reviewRateLimitMap.set(key, timestamps);
+    return true;
+  }
+  timestamps.push(now);
+  reviewRateLimitMap.set(key, timestamps);
+  return false;
+}
+
+// 1. Get verified app reviews & real breakdown (supports pagination up to 50+)
+apiRouter.get('/reviews', async (req: Request, res: Response) => {
+  const authHeader = req.headers.authorization;
+  const token = authHeader && authHeader.startsWith('Bearer ') ? authHeader.split(' ')[1] : null;
+  const viewer = await resolveUserFromToken(token);
+
+  const ratingFilter = req.query.rating ? Number(req.query.rating) : undefined;
+  const page = req.query.page ? Number(req.query.page) : 1;
+  const limit = req.query.limit ? Number(req.query.limit) : 10;
+
+  const result = await getAppReviewsSummary({
+    ratingFilter,
+    page,
+    limit,
+    viewerUserId: viewer?.id,
+  });
+
+  return res.json({
+    success: true,
+    ...result,
+  });
+});
+
+// 2. Submit a new genuine user review (requires authenticated client token, 1 per user)
+apiRouter.post('/reviews', authenticateClient, async (req: Request, res: Response) => {
+  const userId = (req as any).user.id as string;
+  if (isRateLimited(`rev:${userId}`, 5, 60_000)) {
+    return res.status(429).json({ error: 'Too many review attempts. Please wait a minute and try again.' });
+  }
+
+  const { rating, comment } = req.body || {};
+  const result = await submitAppReview(userId, Number(rating), String(comment || ''));
+  if (!result.success) {
+    return res.status(result.status || 400).json({ error: result.error });
+  }
+
+  return res.status(201).json({
+    success: true,
+    review: result.review,
+    message: 'Your review has been published.',
+  });
+});
+
+// 3. Vote helpful Yes / No on a review (deduplicated per user or hashed visitor key)
+apiRouter.post('/reviews/:id/helpful', async (req: Request, res: Response) => {
+  const reviewId = String(req.params.id || '').trim();
+  const vote = req.body?.vote === 'no' ? 'no' : req.body?.vote === 'yes' ? 'yes' : null;
+  if (!reviewId || !vote) {
+    return res.status(400).json({ error: 'Valid review ID and vote (yes/no) are required.' });
+  }
+
+  const authHeader = req.headers.authorization;
+  const token = authHeader && authHeader.startsWith('Bearer ') ? authHeader.split(' ')[1] : null;
+  const viewer = await resolveUserFromToken(token);
+
+  const ip = (req.headers['x-forwarded-for'] as string)?.split(',')[0]?.trim() || req.ip || 'unknown';
+  const ua = String(req.headers['user-agent'] || '');
+  const voterKey = viewer
+    ? `u:${viewer.id}`
+    : `v:${crypto.createHash('sha256').update(`${ip}|${ua}`).digest('hex').slice(0, 16)}`;
+
+  if (isRateLimited(`vote:${voterKey}`, 20, 60_000)) {
+    return res.status(429).json({ error: 'Rate limit exceeded. Please try again shortly.' });
+  }
+
+  const result = await voteAppReviewHelpful(reviewId, vote, voterKey);
+  if (!result.success) {
+    return res.status(result.status || 400).json({
+      error: result.error,
+      helpfulYes: result.helpfulYes,
+      helpfulNo: result.helpfulNo,
+    });
+  }
+
+  return res.json({
+    success: true,
+    helpfulYes: result.helpfulYes,
+    helpfulNo: result.helpfulNo,
+  });
+});

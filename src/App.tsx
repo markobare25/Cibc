@@ -2,6 +2,7 @@ import React from 'react';
 import { TradingProvider, useTrading } from './context/TradingContext';
 import { AuthPage } from './components/auth/AuthPage';
 import { PublicHomepage } from './components/home/PublicHomepage';
+import { PlayStoreLandingPage } from './components/home/PlayStoreLandingPage';
 import { TopBar } from './components/navigation/TopBar';
 import { BottomNav } from './components/navigation/BottomNav';
 import { DesktopSidebar } from './components/navigation/DesktopSidebar';
@@ -30,22 +31,16 @@ import { PWAInstallModal } from './components/common/PWAInstallModal';
 import { OfflineIndicator } from './components/common/OfflineIndicator';
 import { TopAppDownloadBanner } from './components/common/TopAppDownloadBanner';
 import { ShieldAlert, ArrowRight } from 'lucide-react';
+import type { PlatformTab } from './types';
+
+const ALLOWED_DEEP_DESTS = new Set<PlatformTab>(['accounts', 'trade', 'insights', 'performance', 'profile']);
 
 const MainAppContent: React.FC = () => {
-  React.useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const urlParams = new URLSearchParams(window.location.search);
-      const refCode = urlParams.get('ref');
-      if (refCode) {
-        localStorage.setItem('apex_referral_code', refCode.trim().toUpperCase());
-      }
-    }
-  }, []);
-
   const {
     isAuthenticated,
     currentUser,
     activeTab,
+    setActiveTab,
     selectedInstrument,
     setSelectedInstrument,
     setIsKycModalOpen,
@@ -55,39 +50,89 @@ const MainAppContent: React.FC = () => {
     setIsAddDemoBalanceOpen,
   } = useTrading();
 
-  const [publicView, setPublicView] = React.useState<'home' | 'login' | 'register'>(() => {
+  // Capture referral code and deep-link destination (?dest=trade, etc.) cleanly on load
+  React.useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const urlParams = new URLSearchParams(window.location.search);
+    const refCode = urlParams.get('ref');
+    if (refCode) {
+      localStorage.setItem('apex_referral_code', refCode.trim().toUpperCase());
+    }
+    const dest = urlParams.get('dest')?.toLowerCase() as PlatformTab | undefined;
+    if (dest && ALLOWED_DEEP_DESTS.has(dest)) {
+      try {
+        sessionStorage.setItem('cibc_pending_dest', dest);
+      } catch {
+        // ignore
+      }
+    }
+  }, []);
+
+  // Apply pending deep-link tab destination once authenticated
+  React.useEffect(() => {
+    if (!isAuthenticated || typeof window === 'undefined') return;
+    try {
+      const pendingDest = sessionStorage.getItem('cibc_pending_dest') as PlatformTab | null;
+      if (pendingDest && ALLOWED_DEEP_DESTS.has(pendingDest)) {
+        sessionStorage.removeItem('cibc_pending_dest');
+        setActiveTab(pendingDest);
+      }
+    } catch {
+      // ignore
+    }
+  }, [isAuthenticated, setActiveTab]);
+
+  const [publicView, setPublicView] = React.useState<'store' | 'web' | 'login' | 'register'>(() => {
     if (typeof window !== 'undefined') {
       const path = window.location.pathname.toLowerCase();
-      if (path === '/login' || path === '/signin') return 'login';
+      const params = new URLSearchParams(window.location.search);
+      const isPwaSource = params.get('source') === 'pwa';
+      const isStandaloneNow =
+        window.matchMedia?.('(display-mode: standalone)')?.matches ||
+        (window.navigator as unknown as { standalone?: boolean }).standalone === true;
+
       if (path === '/register' || path === '/signup') return 'register';
+      if (path === '/login' || path === '/signin' || path === '/app' || isPwaSource || isStandaloneNow) {
+        return 'login';
+      }
+      if (path === '/web') return 'web';
     }
-    return 'home';
+    return 'store';
   });
 
-  // Public Homepage & Authentication Route Guard Middleware
+  // Public Store Listing, Browser Website & Authentication Route Guard Middleware
   React.useEffect(() => {
     if (typeof window === 'undefined') return;
 
     const enforceRouteProtection = () => {
       const path = window.location.pathname.toLowerCase();
+      const params = new URLSearchParams(window.location.search);
+      const isPwaSource = params.get('source') === 'pwa';
 
       // Skip admin route handling (managed by isAdminRoute state)
       if (path.startsWith('/admin')) {
         return;
       }
 
-      const isLoginRoute = path === '/login' || path === '/signin';
+      const isLoginRoute = path === '/login' || path === '/signin' || path === '/app';
       const isRegisterRoute = path === '/register' || path === '/signup';
-      const isAuthRoute = isLoginRoute || isRegisterRoute;
+      const isWebRoute = path === '/web';
+      const isAuthOrAppRoute = isLoginRoute || isRegisterRoute || isWebRoute;
+
+      const isStandaloneNow =
+        window.matchMedia?.('(display-mode: standalone)')?.matches ||
+        (window.navigator as unknown as { standalone?: boolean }).standalone === true;
 
       if (!isAuthenticated) {
         if (isRegisterRoute) {
           setPublicView('register');
-        } else if (isLoginRoute) {
+        } else if (isLoginRoute || isStandaloneNow || isPwaSource) {
           setPublicView('login');
+        } else if (isWebRoute) {
+          setPublicView('web');
         } else {
-          setPublicView('home');
-          // Normalize unknown protected routes back to public homepage '/'
+          setPublicView('store');
+          // Normalize unauthenticated protected routes (e.g. /accounts, /trade) back to '/'
           if (path !== '/' && window.location.protocol !== 'file:') {
             try {
               window.history.replaceState(null, '', '/');
@@ -97,8 +142,8 @@ const MainAppContent: React.FC = () => {
           }
         }
       } else {
-        // Authenticated users attempting to access /login or /register are redirected to dashboard
-        if (isAuthRoute && window.location.protocol !== 'file:') {
+        // Authenticated users attempting to access /login, /register, /web, or /app go to dashboard
+        if (isAuthOrAppRoute && window.location.protocol !== 'file:') {
           try {
             window.history.replaceState(null, '', '/');
           } catch {
@@ -129,19 +174,53 @@ const MainAppContent: React.FC = () => {
     }
   }, []);
 
-  const navigateBackHome = React.useCallback(() => {
-    setPublicView('home');
+  const navigateToBrowserWebsite = React.useCallback(() => {
+    setPublicView('web');
     if (typeof window !== 'undefined') {
+      try {
+        sessionStorage.setItem('cibc_browser_mode', '1');
+      } catch {
+        // ignore
+      }
       if (window.location.protocol !== 'file:') {
         try {
-          window.history.pushState(null, '', '/');
+          window.history.pushState(null, '', '/web');
         } catch {
-          // ignore in restricted WebViews
+          // ignore
         }
       }
       window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
     }
   }, []);
+
+  const navigateToAppListing = React.useCallback(() => {
+    setPublicView('store');
+    if (typeof window !== 'undefined') {
+      try {
+        sessionStorage.removeItem('cibc_browser_mode');
+      } catch {
+        // ignore
+      }
+      if (window.location.protocol !== 'file:') {
+        try {
+          window.history.pushState(null, '', '/');
+        } catch {
+          // ignore
+        }
+      }
+      window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
+    }
+  }, []);
+
+  const navigateBackFromAuth = React.useCallback(() => {
+    const preferBrowserWeb =
+      typeof window !== 'undefined' && sessionStorage.getItem('cibc_browser_mode') === '1';
+    if (preferBrowserWeb) {
+      navigateToBrowserWebsite();
+    } else {
+      navigateToAppListing();
+    }
+  }, [navigateToAppListing, navigateToBrowserWebsite]);
 
   // Route to Admin Dashboard at /admin
   if (isAdminRoute) {
@@ -158,14 +237,22 @@ const MainAppContent: React.FC = () => {
   if (!isAuthenticated) {
     return (
       <div className="min-h-screen bg-[#F8F9FA] flex flex-col">
-        <TopAppDownloadBanner />
+        {publicView !== 'store' && <TopAppDownloadBanner />}
         <div className="flex-1 flex flex-col">
-          {publicView === 'home' ? (
-            <PublicHomepage onNavigateAuth={navigatePublicAuth} />
+          {publicView === 'store' ? (
+            <PlayStoreLandingPage
+              onContinueInBrowser={navigateToBrowserWebsite}
+              onNavigateAuth={navigatePublicAuth}
+            />
+          ) : publicView === 'web' ? (
+            <PublicHomepage
+              onNavigateAuth={navigatePublicAuth}
+              onOpenAppListing={navigateToAppListing}
+            />
           ) : (
             <AuthPage
               initialTab={publicView === 'register' ? 'signup' : 'signin'}
-              onBackToHome={navigateBackHome}
+              onBackToHome={navigateBackFromAuth}
             />
           )}
         </div>

@@ -183,6 +183,24 @@
         "status": { "type": "string", "enum": ["active", "resolved"] }
       },
       "required": ["clientId", "clientName", "lastMessage", "lastMessageSender", "lastMessageAt", "status"]
+    },
+    "AppReview": {
+      "title": "AppReview",
+      "description": "Verified user rating and review for the CIBCMARKETS application listing",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "userId": { "type": "string" },
+        "authorName": { "type": "string" },
+        "rating": { "type": "number" },
+        "comment": { "type": "string" },
+        "verifiedUser": { "type": "boolean" },
+        "helpfulYes": { "type": "number" },
+        "helpfulNo": { "type": "number" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["id", "userId", "authorName", "rating", "comment", "createdAt"]
     }
   },
   "firestore": {
@@ -217,6 +235,10 @@
     "/chatSessions/{clientId}": {
       "schema": "SupportChatSession",
       "description": "Support chat session threads"
+    },
+    "/app_reviews/{reviewId}": {
+      "schema": "AppReview",
+      "description": "Authenticated user reviews and helpful feedback counts"
     }
   }
 }

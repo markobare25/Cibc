@@ -47,7 +47,7 @@ export const AuthPage: React.FC<AuthPageProps> = ({ initialTab, onBackToHome }) 
       const path = window.location.pathname.toLowerCase();
       if (path === '/register' || path === '/signup') {
         setActiveTab('signup');
-      } else if (path === '/login' || path === '/signin') {
+      } else if (path === '/login' || path === '/signin' || path === '/app') {
         setActiveTab('signin');
       }
     };

@@ -8,16 +8,20 @@ interface BeforeInstallPromptEvent extends Event {
 interface PWAContextValue {
   isInstallable: boolean;
   isInstalled: boolean;
+  isRelatedAppInstalled: boolean;
   isIOS: boolean;
   isAndroid: boolean;
+  isDesktop: boolean;
   isOnline: boolean;
   hasApk: boolean;
+  hasNativeAppLinks: boolean;
   isModalOpen: boolean;
   isBannerDismissed: boolean;
   openInstallModal: () => void;
   closeInstallModal: () => void;
   dismissBanner: () => void;
   triggerInstall: () => Promise<void>;
+  launchApp: (dest?: string) => void;
 }
 
 const PWAContext = createContext<PWAContextValue | undefined>(undefined);
@@ -35,6 +39,11 @@ if (typeof window !== 'undefined') {
 
   window.addEventListener('appinstalled', () => {
     globalDeferredPrompt = null;
+    try {
+      localStorage.setItem('cibc_pwa_installed', '1');
+    } catch {
+      // ignore
+    }
     promptListeners.forEach((cb) => cb(null));
   });
 }
@@ -47,15 +56,26 @@ function detectStandalone(): boolean {
   return Boolean(isStandaloneMedia || isIOSStandalone || isCapacitorNative);
 }
 
+const ALLOWED_DESTINATIONS = new Set(['accounts', 'trade', 'insights', 'performance', 'profile']);
+
 export const PWAProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
   const [deferredPrompt, setDeferredPrompt] = useState<BeforeInstallPromptEvent | null>(globalDeferredPrompt);
   const [isInstalled, setIsInstalled] = useState<boolean>(() => detectStandalone());
+  const [isRelatedAppInstalled, setIsRelatedAppInstalled] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    try {
+      return detectStandalone() || localStorage.getItem('cibc_pwa_installed') === '1';
+    } catch {
+      return detectStandalone();
+    }
+  });
   const [isIOS, setIsIOS] = useState<boolean>(false);
   const [isAndroid, setIsAndroid] = useState<boolean>(false);
   const [isOnline, setIsOnline] = useState<boolean>(() =>
     typeof navigator !== 'undefined' ? navigator.onLine : true
   );
   const [hasApk, setHasApk] = useState<boolean>(false);
+  const [hasNativeAppLinks, setHasNativeAppLinks] = useState<boolean>(false);
   const [isModalOpen, setIsModalOpen] = useState<boolean>(false);
   const [isBannerDismissed, setIsBannerDismissed] = useState<boolean>(() => {
     if (typeof window === 'undefined') return false;
@@ -69,7 +89,11 @@ export const PWAProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
-    setIsInstalled(detectStandalone());
+    const standaloneNow = detectStandalone();
+    setIsInstalled(standaloneNow);
+    if (standaloneNow) {
+      setIsRelatedAppInstalled(true);
+    }
 
     const ua = window.navigator.userAgent.toLowerCase();
     const isAppleTouchDevice =
@@ -78,6 +102,23 @@ export const PWAProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setIsIOS(isAppleTouchDevice);
     setIsAndroid(/android/.test(ua));
 
+    // Check Chromium's getInstalledRelatedApps() when supported
+    const navAny = window.navigator as unknown as {
+      getInstalledRelatedApps?: () => Promise<Array<{ id?: string; platform?: string; url?: string }>>;
+    };
+    if (typeof navAny.getInstalledRelatedApps === 'function') {
+      navAny
+        .getInstalledRelatedApps()
+        .then((apps) => {
+          if (Array.isArray(apps) && apps.length > 0) {
+            setIsRelatedAppInstalled(true);
+          }
+        })
+        .catch(() => {
+          // Ignore unsupported origin/API errors
+        });
+    }
+
     const onPromptChange = (prompt: BeforeInstallPromptEvent | null) => {
       setDeferredPrompt(prompt);
     };
@@ -85,6 +126,7 @@ export const PWAProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
     const handleAppInstalled = () => {
       setIsInstalled(true);
+      setIsRelatedAppInstalled(true);
       setDeferredPrompt(null);
       setIsModalOpen(false);
     };
@@ -94,7 +136,9 @@ export const PWAProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
 
     const mediaQuery = window.matchMedia?.('(display-mode: standalone)');
     const handleDisplayModeChange = () => {
-      setIsInstalled(detectStandalone());
+      const nextStandalone = detectStandalone();
+      setIsInstalled(nextStandalone);
+      if (nextStandalone) setIsRelatedAppInstalled(true);
     };
 
     window.addEventListener('appinstalled', handleAppInstalled);
@@ -102,7 +146,7 @@ export const PWAProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     window.addEventListener('offline', handleOffline);
     mediaQuery?.addEventListener?.('change', handleDisplayModeChange);
 
-    // Probe whether /app.apk is actually hosted in /public/app.apk (ignore SPA HTML fallback)
+    // Probe whether /app.apk and /.well-known/assetlinks.json are genuinely configured
     if (window.location.protocol !== 'file:') {
       fetch('/app.apk', { method: 'HEAD' })
         .then((res) => {
@@ -112,7 +156,17 @@ export const PWAProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           }
         })
         .catch(() => {
-          // /app.apk not hosted yet
+          // /app.apk not hosted
+        });
+
+      fetch('/.well-known/assetlinks.json', { method: 'GET' })
+        .then((res) => {
+          if (res.ok) {
+            setHasNativeAppLinks(true);
+          }
+        })
+        .catch(() => {
+          // Native Android Digital Asset Links not configured
         });
     }
 
@@ -148,7 +202,13 @@ export const PWAProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
           globalDeferredPrompt = null;
           setDeferredPrompt(null);
           setIsInstalled(true);
+          setIsRelatedAppInstalled(true);
           setIsModalOpen(false);
+          try {
+            localStorage.setItem('cibc_pwa_installed', '1');
+          } catch {
+            // ignore
+          }
           return;
         }
       } catch {
@@ -158,21 +218,37 @@ export const PWAProvider: React.FC<{ children: ReactNode }> = ({ children }) => 
     setIsModalOpen(true);
   }, [deferredPrompt]);
 
+  const launchApp = useCallback((dest?: string) => {
+    if (typeof window === 'undefined') return;
+    const cleanDest = dest && ALLOWED_DESTINATIONS.has(dest.toLowerCase()) ? dest.toLowerCase() : '';
+    const params = new URLSearchParams();
+    params.set('source', 'pwa');
+    if (cleanDest) {
+      params.set('dest', cleanDest);
+    }
+    const targetUrl = `/app?${params.toString()}`;
+    window.location.assign(targetUrl);
+  }, []);
+
   return (
     <PWAContext.Provider
       value={{
         isInstallable: Boolean(deferredPrompt),
         isInstalled,
+        isRelatedAppInstalled,
         isIOS,
         isAndroid,
+        isDesktop: !isAndroid && !isIOS,
         isOnline,
         hasApk,
+        hasNativeAppLinks,
         isModalOpen,
         isBannerDismissed,
         openInstallModal,
         closeInstallModal,
         dismissBanner,
         triggerInstall,
+        launchApp,
       }}
     >
       {children}

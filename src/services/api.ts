@@ -1786,4 +1786,114 @@ export const chatApi = {
   },
 };
 
+export interface PublicAppReviewItem {
+  id: string;
+  authorName: string;
+  rating: number;
+  comment: string;
+  verifiedUser: boolean;
+  helpfulYes: number;
+  helpfulNo: number;
+  createdAt: string;
+  isOwnReview?: boolean;
+}
+
+export interface ReviewsSummaryResponse {
+  success: boolean;
+  reviews: PublicAppReviewItem[];
+  totalFiltered: number;
+  totalReviews: number;
+  averageRating: number;
+  distribution: Record<1 | 2 | 3 | 4 | 5, number>;
+  hasMore: boolean;
+  userAlreadyReviewed: boolean;
+}
+
+export const reviewsApi = {
+  async getReviews(params: { rating?: number; page?: number; limit?: number } = {}): Promise<ReviewsSummaryResponse> {
+    const queryParams = new URLSearchParams();
+    if (params.rating) queryParams.set('rating', String(params.rating));
+    if (params.page) queryParams.set('page', String(params.page));
+    if (params.limit) queryParams.set('limit', String(params.limit));
+
+    const token = authStorage.getClientToken();
+    const headers: Record<string, string> = {};
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+
+    const res = await safeFetchJson<ReviewsSummaryResponse>(
+      `/api/reviews?${queryParams.toString()}`,
+      { method: 'GET', headers }
+    );
+    if (res.ok && res.data && !res.isHtml) {
+      return res.data;
+    }
+    return {
+      success: false,
+      reviews: [],
+      totalFiltered: 0,
+      totalReviews: 0,
+      averageRating: 0,
+      distribution: { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 },
+      hasMore: false,
+      userAlreadyReviewed: false,
+    };
+  },
+
+  async submitReview(rating: number, comment: string): Promise<{
+    success: boolean;
+    review?: PublicAppReviewItem;
+    error?: string;
+    message?: string;
+  }> {
+    const token = authStorage.getClientToken();
+    if (!token) {
+      return { success: false, error: 'Please sign in to submit a review.' };
+    }
+    const res = await safeFetchJson<{
+      success: boolean;
+      review?: PublicAppReviewItem;
+      error?: string;
+      message?: string;
+    }>('/api/reviews', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ rating, comment }),
+    });
+    if (res.ok && res.data) {
+      return res.data;
+    }
+    return {
+      success: false,
+      error: res.data?.error || 'Could not submit your review. Please try again.',
+    };
+  },
+
+  async voteHelpful(reviewId: string, vote: 'yes' | 'no'): Promise<{
+    success: boolean;
+    helpfulYes?: number;
+    helpfulNo?: number;
+    error?: string;
+  }> {
+    const token = authStorage.getClientToken();
+    const headers: Record<string, string> = {};
+    if (token) headers['Authorization'] = `Bearer ${token}`;
+
+    const res = await safeFetchJson<{
+      success: boolean;
+      helpfulYes?: number;
+      helpfulNo?: number;
+      error?: string;
+    }>(`/api/reviews/${encodeURIComponent(reviewId)}/helpful`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ vote }),
+    });
+    if (res.data) {
+      return res.data;
+    }
+    return { success: false, error: 'Unable to record feedback right now.' };
+  },
+};
+
+
 

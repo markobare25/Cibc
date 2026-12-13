@@ -28,6 +28,49 @@ async function startServer() {
   // Mount API router
   app.use('/api', apiRouter);
 
+  // Digital Asset Links (Android App Links) & iOS Universal Links (env-configured only, never fabricated)
+  app.get('/.well-known/assetlinks.json', (_req, res) => {
+    const packageName = process.env.ANDROID_PACKAGE_NAME?.trim();
+    const fingerprint = process.env.ANDROID_SHA256_FINGERPRINT?.trim();
+    if (!packageName || !fingerprint) {
+      return res.status(404).json({
+        configured: false,
+        message: 'Native Android App Links require ANDROID_PACKAGE_NAME and ANDROID_SHA256_FINGERPRINT.',
+      });
+    }
+    return res.json([
+      {
+        relation: ['delegate_permission/common.handle_all_urls'],
+        target: {
+          namespace: 'android_app',
+          package_name: packageName,
+          sha256_cert_fingerprints: fingerprint.split(',').map((f) => f.trim()).filter(Boolean),
+        },
+      },
+    ]);
+  });
+
+  app.get('/.well-known/apple-app-site-association', (_req, res) => {
+    const iosAppId = process.env.IOS_APP_ID?.trim();
+    if (!iosAppId) {
+      return res.status(404).json({
+        configured: false,
+        message: 'iOS Universal Links require IOS_APP_ID (<TeamID>.<BundleID>).',
+      });
+    }
+    return res.json({
+      applinks: {
+        apps: [],
+        details: [
+          {
+            appID: iosAppId,
+            paths: ['/', '/app', '/app/*', '/login', '/register', '/web'],
+          },
+        ],
+      },
+    });
+  });
+
   // Initialize and hydrate Live Market Data Streaming Engine before serving traffic
   await marketDataService.start();
 

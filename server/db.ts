@@ -192,6 +192,20 @@ export interface SupportChatSession {
   status: 'active' | 'resolved';
 }
 
+export interface AppReviewRecord {
+  id: string;
+  userId: string;
+  authorName: string;
+  rating: number;
+  comment: string;
+  verifiedUser: boolean;
+  helpfulYes: number;
+  helpfulNo: number;
+  voterKeys?: string[];
+  createdAt: string;
+  updatedAt: string;
+}
+
 interface DatabaseSchema {
   clients: ClientRecord[];
   admins: AdminRecord[];
@@ -203,6 +217,7 @@ interface DatabaseSchema {
   pendingOrders?: PendingOrderRecord[];
   chatSessions?: SupportChatSession[];
   chatMessages?: SupportChatMessage[];
+  appReviews?: AppReviewRecord[];
 }
 
 // --------------------------------------------------------------------------
@@ -374,6 +389,7 @@ export function loadDatabase(): DatabaseSchema {
       if (!parsed.pendingOrders) parsed.pendingOrders = [];
       if (!parsed.chatSessions) parsed.chatSessions = [];
       if (!parsed.chatMessages) parsed.chatMessages = [];
+      if (!parsed.appReviews) parsed.appReviews = [];
 
       dbCache = parsed;
       return dbCache;
@@ -391,6 +407,7 @@ export function loadDatabase(): DatabaseSchema {
   dbCache.pendingOrders = [];
   dbCache.chatSessions = [];
   dbCache.chatMessages = [];
+  dbCache.appReviews = [];
   saveDatabase(dbCache);
   return dbCache;
 }
@@ -543,6 +560,32 @@ export async function syncFromFirestore(): Promise<void> {
           await setDoc(doc(firestoreDb, 'tradeHistory', trade.id), cleanTrade, { merge: true });
         } catch (e) {
           console.warn(`[Firestore] Failed to sync tradeHistory ${trade.id}:`, e);
+        }
+      }
+    }
+
+    // 7. Pull app reviews from Firestore
+    const reviewsSnap = await getDocs(collection(firestoreDb, 'app_reviews'));
+    reviewsSnap.forEach((d) => {
+      const remoteReview = d.data() as AppReviewRecord;
+      if (!db.appReviews) db.appReviews = [];
+      if (!remoteReview?.id) return;
+      const idx = db.appReviews.findIndex((r) => r.id === remoteReview.id);
+      if (idx !== -1) {
+        db.appReviews[idx] = { ...db.appReviews[idx], ...remoteReview };
+      } else {
+        db.appReviews.push(remoteReview);
+      }
+      dirty = true;
+    });
+
+    if (db.appReviews && db.appReviews.length > 0) {
+      for (const rev of db.appReviews) {
+        try {
+          const cleanRev = Object.fromEntries(Object.entries(rev).filter(([_, v]) => v !== undefined));
+          await setDoc(doc(firestoreDb, 'app_reviews', rev.id), cleanRev, { merge: true });
+        } catch (e) {
+          console.warn(`[Firestore] Failed to sync app review ${rev.id}:`, e);
         }
       }
     }
@@ -3064,6 +3107,295 @@ export async function processClientDeposit(
       : `Deposit of $${amount.toFixed(2)} USD credited to account.`,
   };
 }
+
+// --------------------------------------------------------------------------
+// APP RATINGS & REVIEWS (Firestore + Local JSON Persistent Store)
+// --------------------------------------------------------------------------
+function formatReviewerDisplayName(fullName: string): string {
+  const parts = fullName.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'Verified Trader';
+  if (parts.length === 1) return parts[0].slice(0, 24);
+  const first = parts[0].slice(0, 18);
+  const lastInitial = parts[parts.length - 1].charAt(0).toUpperCase();
+  return `${first} ${lastInitial}.`;
+}
+
+export interface PublicAppReview {
+  id: string;
+  authorName: string;
+  rating: number;
+  comment: string;
+  verifiedUser: boolean;
+  helpfulYes: number;
+  helpfulNo: number;
+  createdAt: string;
+  isOwnReview?: boolean;
+}
+
+export async function getAppReviewsSummary(options: {
+  ratingFilter?: number;
+  page?: number;
+  limit?: number;
+  viewerUserId?: string;
+} = {}): Promise<{
+  reviews: PublicAppReview[];
+  totalFiltered: number;
+  totalReviews: number;
+  averageRating: number;
+  distribution: Record<1 | 2 | 3 | 4 | 5, number>;
+  hasMore: boolean;
+  userAlreadyReviewed: boolean;
+}> {
+  const db = loadDatabase();
+  if (!db.appReviews) db.appReviews = [];
+
+  if (firestoreDb) {
+    try {
+      const snap = await Promise.race([
+        getDocs(collection(firestoreDb, 'app_reviews')),
+        new Promise<null>((r) => setTimeout(() => r(null), 1500)),
+      ]);
+      if (snap) {
+        let updated = false;
+        snap.forEach((d) => {
+          const remote = d.data() as AppReviewRecord;
+          if (!remote?.id) return;
+          const idx = db.appReviews!.findIndex((r) => r.id === remote.id);
+          if (idx !== -1) {
+            db.appReviews![idx] = { ...db.appReviews![idx], ...remote };
+          } else {
+            db.appReviews!.push(remote);
+            updated = true;
+          }
+        });
+        if (updated) saveDatabase(db);
+      }
+    } catch {
+      // Fallback gracefully to cached reviews
+    }
+  }
+
+  const allSorted = [...db.appReviews].sort(
+    (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+  );
+
+  const distribution: Record<1 | 2 | 3 | 4 | 5, number> = { 1: 0, 2: 0, 3: 0, 4: 0, 5: 0 };
+  let sum = 0;
+  for (const r of allSorted) {
+    const star = Math.min(5, Math.max(1, Math.round(r.rating))) as 1 | 2 | 3 | 4 | 5;
+    distribution[star] += 1;
+    sum += star;
+  }
+
+  const totalReviews = allSorted.length;
+  const averageRating = totalReviews > 0 ? Number((sum / totalReviews).toFixed(1)) : 0;
+  const userAlreadyReviewed = Boolean(
+    options.viewerUserId && allSorted.some((r) => r.userId === options.viewerUserId)
+  );
+
+  const filtered = options.ratingFilter && options.ratingFilter >= 1 && options.ratingFilter <= 5
+    ? allSorted.filter((r) => Math.round(r.rating) === options.ratingFilter)
+    : allSorted;
+
+  const limit = Math.min(100, Math.max(1, Number(options.limit || 10)));
+  const page = Math.max(1, Number(options.page || 1));
+  const start = (page - 1) * limit;
+  const sliced = filtered.slice(start, start + limit);
+
+  const reviews: PublicAppReview[] = sliced.map((r) => ({
+    id: r.id,
+    authorName: r.authorName,
+    rating: r.rating,
+    comment: r.comment,
+    verifiedUser: Boolean(r.verifiedUser),
+    helpfulYes: Number(r.helpfulYes || 0),
+    helpfulNo: Number(r.helpfulNo || 0),
+    createdAt: r.createdAt,
+    isOwnReview: Boolean(options.viewerUserId && r.userId === options.viewerUserId),
+  }));
+
+  return {
+    reviews,
+    totalFiltered: filtered.length,
+    totalReviews,
+    averageRating,
+    distribution,
+    hasMore: start + limit < filtered.length,
+    userAlreadyReviewed,
+  };
+}
+
+export async function submitAppReview(
+  userId: string,
+  ratingInput: number,
+  commentInput: string
+): Promise<{ success: boolean; status?: number; error?: string; review?: PublicAppReview }> {
+  const client = await getClientById(userId);
+  if (!client) {
+    return { success: false, status: 404, error: 'Registered account not found.' };
+  }
+
+  const rating = Math.round(Number(ratingInput));
+  if (!Number.isFinite(rating) || rating < 1 || rating > 5) {
+    return { success: false, status: 400, error: 'Rating must be between 1 and 5 stars.' };
+  }
+
+  const sanitized = String(commentInput || '')
+    .replace(/<[^>]*>/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+  if (sanitized.length < 10 || sanitized.length > 600) {
+    return {
+      success: false,
+      status: 400,
+      error: 'Review comment must be between 10 and 600 characters.',
+    };
+  }
+
+  if (/(https?:\/\/|www\.|<script)/i.test(sanitized) || /(.)\1{9,}/.test(sanitized)) {
+    return {
+      success: false,
+      status: 400,
+      error: 'Links and repetitive spam characters are not permitted in reviews.',
+    };
+  }
+
+  const db = loadDatabase();
+  if (!db.appReviews) db.appReviews = [];
+
+  if (firestoreDb) {
+    try {
+      const existingSnap = await getDocs(
+        query(collection(firestoreDb, 'app_reviews'), where('userId', '==', client.id))
+      );
+      if (!existingSnap.empty) {
+        return {
+          success: false,
+          status: 409,
+          error: 'You have already submitted a review for this application.',
+        };
+      }
+    } catch {
+      // Fall back to local DB duplicate check below
+    }
+  }
+
+  if (db.appReviews.some((r) => r.userId === client.id)) {
+    return {
+      success: false,
+      status: 409,
+      error: 'You have already submitted a review for this application.',
+    };
+  }
+
+  const nowIso = new Date().toISOString();
+  const record: AppReviewRecord = {
+    id: `rev-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`,
+    userId: client.id,
+    authorName: formatReviewerDisplayName(client.fullName),
+    rating,
+    comment: sanitized,
+    verifiedUser: Boolean(client.isVerified),
+    helpfulYes: 0,
+    helpfulNo: 0,
+    voterKeys: [],
+    createdAt: nowIso,
+    updatedAt: nowIso,
+  };
+
+  db.appReviews.unshift(record);
+  saveDatabase(db);
+
+  if (firestoreDb) {
+    try {
+      await setDoc(doc(firestoreDb, 'app_reviews', record.id), record);
+    } catch (err) {
+      console.warn('[Firestore] Failed to persist review:', err);
+    }
+  }
+
+  return {
+    success: true,
+    review: {
+      id: record.id,
+      authorName: record.authorName,
+      rating: record.rating,
+      comment: record.comment,
+      verifiedUser: record.verifiedUser,
+      helpfulYes: 0,
+      helpfulNo: 0,
+      createdAt: record.createdAt,
+      isOwnReview: true,
+    },
+  };
+}
+
+export async function voteAppReviewHelpful(
+  reviewId: string,
+  vote: 'yes' | 'no',
+  voterKey: string
+): Promise<{ success: boolean; status?: number; error?: string; helpfulYes?: number; helpfulNo?: number }> {
+  const db = loadDatabase();
+  if (!db.appReviews) db.appReviews = [];
+
+  let review = db.appReviews.find((r) => r.id === reviewId);
+  if (!review && firestoreDb) {
+    try {
+      const snap = await getDoc(doc(firestoreDb, 'app_reviews', reviewId));
+      if (snap.exists()) {
+        review = snap.data() as AppReviewRecord;
+        db.appReviews.push(review);
+      }
+    } catch {
+      // ignore
+    }
+  }
+
+  if (!review) {
+    return { success: false, status: 404, error: 'Review not found.' };
+  }
+
+  if (!review.voterKeys) review.voterKeys = [];
+  if (review.voterKeys.includes(voterKey)) {
+    return {
+      success: false,
+      status: 409,
+      error: 'You have already recorded helpfulness feedback on this review.',
+      helpfulYes: review.helpfulYes,
+      helpfulNo: review.helpfulNo,
+    };
+  }
+
+  if (vote === 'yes') {
+    review.helpfulYes = Number(review.helpfulYes || 0) + 1;
+  } else {
+    review.helpfulNo = Number(review.helpfulNo || 0) + 1;
+  }
+  review.voterKeys.push(voterKey);
+  review.updatedAt = new Date().toISOString();
+  saveDatabase(db);
+
+  if (firestoreDb) {
+    try {
+      await updateDoc(doc(firestoreDb, 'app_reviews', review.id), {
+        helpfulYes: review.helpfulYes,
+        helpfulNo: review.helpfulNo,
+        voterKeys: review.voterKeys,
+        updatedAt: review.updatedAt,
+      });
+    } catch (err) {
+      console.warn('[Firestore] Failed to update helpful vote:', err);
+    }
+  }
+
+  return {
+    success: true,
+    helpfulYes: review.helpfulYes,
+    helpfulNo: review.helpfulNo,
+  };
+}
+
 
 
 

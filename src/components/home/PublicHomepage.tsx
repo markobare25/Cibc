@@ -36,6 +36,7 @@ import {
 
 interface PublicHomepageProps {
   onNavigateAuth: (tab: 'signin' | 'signup') => void;
+  onOpenAppListing?: () => void;
 }
 
 type MarketFilter = 'all' | 'forex' | 'commodities' | 'crypto' | 'indices' | 'stocks';
@@ -110,7 +111,10 @@ const HERO_TRANSLATIONS: Record<
   },
 };
 
-export const PublicHomepage: React.FC<PublicHomepageProps> = ({ onNavigateAuth }) => {
+export const PublicHomepage: React.FC<PublicHomepageProps> = ({
+  onNavigateAuth,
+  onOpenAppListing,
+}) => {
   const { instruments, setIsLiveChatOpen, feedStatus } = useTrading();
   const { triggerInstall, isInstalled } = usePWA();
 
@@ -1297,16 +1301,27 @@ export const PublicHomepage: React.FC<PublicHomepageProps> = ({ onNavigateAuth }
               <p className="text-xs text-slate-400 leading-relaxed">
                 Multi-asset CFD and Forex trading platform operated by CIBCMARKETS (SC) Ltd (company registration number 8423606-1), authorized by the Financial Services Authority (FSA). Serving individual and institutional clients globally.
               </p>
-              {!isInstalled && (
-                <button
-                  type="button"
-                  onClick={triggerInstall}
-                  className="inline-flex items-center gap-2 px-3.5 py-2 bg-white/10 hover:bg-white/15 text-white text-xs font-bold rounded-lg transition-colors cursor-pointer"
-                >
-                  <Download size={14} />
-                  <span>Install Web App</span>
-                </button>
-              )}
+              <div className="flex flex-wrap items-center gap-2">
+                {!isInstalled && (
+                  <button
+                    type="button"
+                    onClick={triggerInstall}
+                    className="inline-flex items-center gap-2 px-3.5 py-2 bg-white/10 hover:bg-white/15 text-white text-xs font-bold rounded-lg transition-colors cursor-pointer"
+                  >
+                    <Download size={14} />
+                    <span>Install Web App</span>
+                  </button>
+                )}
+                {onOpenAppListing && (
+                  <button
+                    type="button"
+                    onClick={onOpenAppListing}
+                    className="inline-flex items-center gap-1.5 px-3 py-2 bg-transparent border border-white/15 hover:bg-white/10 text-slate-200 text-xs font-semibold rounded-lg transition-colors cursor-pointer"
+                  >
+                    <span>App Listing</span>
+                  </button>
+                )}
+              </div>
             </div>
 
             {/* Quick Navigation */}

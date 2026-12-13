@@ -1,6 +1,5 @@
 import React from 'react';
 import { usePWA } from '../../context/PWAContext';
-import { ExnessLogo } from './ExnessLogo';
 import { X, Download, Share, PlusSquare, MoreVertical, Smartphone, CheckCircle2 } from 'lucide-react';
 
 export const PWAInstallModal: React.FC = () => {
@@ -8,10 +7,14 @@ export const PWAInstallModal: React.FC = () => {
     isModalOpen,
     closeInstallModal,
     isInstallable,
+    isInstalled,
+    isRelatedAppInstalled,
     isIOS,
     isAndroid,
+    isDesktop,
     hasApk,
     triggerInstall,
+    launchApp,
   } = usePWA();
 
   if (!isModalOpen) return null;
@@ -28,12 +31,14 @@ export const PWAInstallModal: React.FC = () => {
         {/* Header */}
         <div className="flex items-center justify-between pb-3 border-b border-[#E0E0E0]">
           <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-[#A81932] flex items-center justify-center shadow-xs">
-              <ExnessLogo size="sm" variant="white" />
-            </div>
+            <img
+              src="/pwa-192x192.png"
+              alt="CIBCMARKETS"
+              className="w-11 h-11 rounded-xl shadow-xs border border-[#E0E0E0]"
+            />
             <div>
               <h3 className="text-base font-bold text-[#222222]">Install CIBCMARKETS App</h3>
-              <p className="text-[11px] text-slate-500">Full-screen mobile trading experience</p>
+              <p className="text-[11px] text-slate-500">Full-screen trading app (PWA)</p>
             </div>
           </div>
           <button
@@ -46,25 +51,113 @@ export const PWAInstallModal: React.FC = () => {
           </button>
         </div>
 
+        {(isInstalled || isRelatedAppInstalled) && (
+          <button
+            type="button"
+            onClick={() => {
+              closeInstallModal();
+              launchApp();
+            }}
+            className="w-full py-3 px-4 bg-[#0B57D0] hover:bg-[#0842A0] text-white font-bold text-xs rounded-xl shadow-xs flex items-center justify-center gap-2 transition-transform active:scale-[0.99] cursor-pointer"
+          >
+            <CheckCircle2 size={16} />
+            <span>Open Installed App</span>
+          </button>
+        )}
+
         {/* Native One-Tap Install if browser supports beforeinstallprompt */}
         {isInstallable && (
           <button
             type="button"
             onClick={triggerInstall}
-            className="w-full py-3 px-4 bg-[#A81932] hover:bg-[#8F152A] text-white font-bold text-xs rounded-xl shadow-xs flex items-center justify-center gap-2 transition-transform active:scale-[0.99] cursor-pointer"
+            className="w-full py-3 px-4 bg-[#0B57D0] hover:bg-[#0842A0] text-white font-bold text-xs rounded-xl shadow-xs flex items-center justify-center gap-2 transition-transform active:scale-[0.99] cursor-pointer"
           >
             <Download size={16} />
-            <span>Install to Home Screen (One-Tap)</span>
+            <span>Install CIBCMARKETS Now</span>
           </button>
+        )}
+
+        {/* Desktop Chrome / Edge Guide */}
+        {isDesktop && (
+          <div className="rounded-2xl p-4 border border-blue-200 bg-blue-50/50 space-y-2.5">
+            <div className="flex items-center justify-between text-xs font-bold text-[#222222]">
+              <span>Desktop Browser (Chrome / Edge)</span>
+              <span className="text-[10px] font-bold text-[#0B57D0]">Your Device</span>
+            </div>
+            <ol className="space-y-2 text-xs text-slate-600">
+              <li className="flex items-start gap-2">
+                <span className="w-5 h-5 rounded-full bg-white border border-[#E0E0E0] text-[11px] font-bold text-[#222222] flex items-center justify-center shrink-0">
+                  1
+                </span>
+                <span>
+                  Click the <strong>Install CIBCMARKETS</strong> icon in the right side of your browser address bar, or open the browser menu (<strong>⋮</strong>).
+                </span>
+              </li>
+              <li className="flex items-start gap-2">
+                <span className="w-5 h-5 rounded-full bg-white border border-[#E0E0E0] text-[11px] font-bold text-[#222222] flex items-center justify-center shrink-0">
+                  2
+                </span>
+                <span>
+                  Choose <strong>Install</strong> to launch CIBCMARKETS in its own standalone desktop window, or continue directly in your browser.
+                </span>
+              </li>
+            </ol>
+          </div>
+        )}
+
+        {/* Android / Chrome Guide & Direct APK Download (only shown on Android or mobile) */}
+        {(isAndroid || !isDesktop) && (
+          <div className={`rounded-2xl p-4 border space-y-3 ${isAndroid ? 'bg-rose-50/60 border-rose-200' : 'bg-[#F8F9FA] border-[#E0E0E0]'}`}>
+            <div className="flex items-center gap-2 text-xs font-bold text-[#222222]">
+              <Smartphone size={15} className="text-[#A81932]" />
+              <span>Android (Chrome)</span>
+              {isAndroid && (
+                <span className="ml-auto text-[10px] font-bold text-[#A81932]">
+                  Your Device
+                </span>
+              )}
+            </div>
+            <ol className="space-y-2 text-xs text-slate-600">
+              <li className="flex items-center gap-2">
+                <span className="w-5 h-5 rounded-full bg-white border border-[#E0E0E0] text-[11px] font-bold text-[#222222] flex items-center justify-center shrink-0">
+                  1
+                </span>
+                <span className="flex items-center gap-1 flex-wrap">
+                  Tap the browser <MoreVertical size={14} className="text-[#A81932] inline" /> <strong>Menu</strong> icon in Chrome.
+                </span>
+              </li>
+              <li className="flex items-center gap-2">
+                <span className="w-5 h-5 rounded-full bg-white border border-[#E0E0E0] text-[11px] font-bold text-[#222222] flex items-center justify-center shrink-0">
+                  2
+                </span>
+                <span>
+                  Tap <strong>Add to Home screen</strong> or <strong>Install app</strong> to install CIBCMARKETS.
+                </span>
+              </li>
+            </ol>
+
+            {isAndroid && hasApk && (
+              <div className="pt-2 border-t border-[#E0E0E0]">
+                <a
+                  href="/app.apk"
+                  download="CIBCMARKETS.apk"
+                  className="w-full py-2.5 px-4 bg-[#222222] hover:bg-black text-white font-bold text-xs rounded-xl flex items-center justify-center gap-2 transition-colors"
+                >
+                  <Download size={15} />
+                  <span>Download Android APK (.apk)</span>
+                </a>
+              </div>
+            )}
+          </div>
         )}
 
         {/* iOS Safari Guide */}
         <div className={`rounded-2xl p-4 border space-y-2.5 ${isIOS ? 'bg-rose-50/60 border-rose-200' : 'bg-[#F8F9FA] border-[#E0E0E0]'}`}>
           <div className="flex items-center gap-2 text-xs font-bold text-[#222222]">
             <Smartphone size={15} className="text-[#A81932]" />
-            <span>iPhone & iPad (Safari)</span>
+            <span>iPhone &amp; iPad (Safari)</span>
             {isIOS && (
-              <span className="ml-auto text-[10px] font-bold px-2 py-0.5 rounded bg-[#A81932] text-white">
+              <span className="ml-auto text-[10px] font-bold text-[#A81932]">
                 Your Device
               </span>
             )}
@@ -91,63 +184,10 @@ export const PWAInstallModal: React.FC = () => {
                 3
               </span>
               <span>
-                Tap <strong>Add</strong> to launch CIBCMARKETS full-screen.
+                Tap <strong>Add</strong> to install CIBCMARKETS on your home screen.
               </span>
             </li>
           </ol>
-        </div>
-
-        {/* Android / Chrome Guide & Direct APK Download */}
-        <div className={`rounded-2xl p-4 border space-y-3 ${isAndroid ? 'bg-rose-50/60 border-rose-200' : 'bg-[#F8F9FA] border-[#E0E0E0]'}`}>
-          <div className="flex items-center gap-2 text-xs font-bold text-[#222222]">
-            <Smartphone size={15} className="text-[#A81932]" />
-            <span>Android & Chrome</span>
-            {isAndroid && (
-              <span className="ml-auto text-[10px] font-bold px-2 py-0.5 rounded bg-[#A81932] text-white">
-                Your Device
-              </span>
-            )}
-          </div>
-          <ol className="space-y-2 text-xs text-slate-600">
-            <li className="flex items-center gap-2">
-              <span className="w-5 h-5 rounded-full bg-white border border-[#E0E0E0] text-[11px] font-bold text-[#222222] flex items-center justify-center shrink-0">
-                1
-              </span>
-              <span className="flex items-center gap-1 flex-wrap">
-                Tap the browser <MoreVertical size={14} className="text-[#A81932] inline" /> <strong>Menu</strong> icon in Chrome.
-              </span>
-            </li>
-            <li className="flex items-center gap-2">
-              <span className="w-5 h-5 rounded-full bg-white border border-[#E0E0E0] text-[11px] font-bold text-[#222222] flex items-center justify-center shrink-0">
-                2
-              </span>
-              <span>
-                Select <strong>Install app</strong> or <strong>Add to Home screen</strong>.
-              </span>
-            </li>
-          </ol>
-
-          <div className="pt-2 border-t border-[#E0E0E0]">
-            {hasApk ? (
-              <a
-                href="/app.apk"
-                download="CIBCMARKETS.apk"
-                className="w-full py-2.5 px-4 bg-[#222222] hover:bg-black text-white font-bold text-xs rounded-xl flex items-center justify-center gap-2 transition-colors"
-              >
-                <Download size={15} />
-                <span>Download Android APK (.apk)</span>
-              </a>
-            ) : (
-              <div className="flex items-center justify-between gap-2 bg-white border border-[#E0E0E0] rounded-xl px-3 py-2 text-[11px] text-slate-600">
-                <div className="flex items-center gap-2">
-                  <CheckCircle2 size={14} className="text-emerald-600 shrink-0" />
-                  <span>
-                    Android APK package link ready at <code className="font-mono text-[#A81932]">/app.apk</code> once uploaded to <code className="font-mono">/public/app.apk</code>.
-                  </span>
-                </div>
-              </div>
-            )}
-          </div>
         </div>
 
         <button
